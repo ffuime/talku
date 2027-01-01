@@ -70,6 +70,8 @@ private struct RoomTalk: View {
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
         .scrollDismissesKeyboard(.interactively)
+        // ルーム名に、流れてきた文字が重ならないようにする
+        .scrollEdgeEffectStyle(.hard, for: .top)
         .background(Color.page)
         .onTapGesture { if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } } }
         .onScrollGeometryChange(for: Bool.self) { geo in

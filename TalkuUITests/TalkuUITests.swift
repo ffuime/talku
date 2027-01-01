@@ -128,14 +128,6 @@ final class TalkuUITests: XCTestCase {
         app.swipeDown()
         shot("51-kinds-above")
 
-        menu(text("2日目に行こう"))
-        XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
-        shot("52-menu-mine")
-        app.buttons["編集"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["編集をやめる"].waitForExistence(timeout: 5))
-        shot("53-editing")
-        app.buttons["編集をやめる"].firstMatch.tap()
-
         // 左へ払って返信
         let wish = text("ここ行きたい")
         drag(wish, from: 0.9, to: -0.2)
@@ -145,6 +137,16 @@ final class TalkuUITests: XCTestCase {
         app.buttons["送信"].firstMatch.tap()
         XCTAssertTrue(app.buttons["返信をやめる"].waitForNonExistence(timeout: 5))
         shot("55-replied")
+
+        // 送ると下まで動くので、上へ戻ってから編集する
+        app.swipeDown()
+        menu(text("2日目に行こう"))
+        XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
+        shot("52-menu-mine")
+        app.buttons["編集"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["編集をやめる"].waitForExistence(timeout: 5))
+        shot("53-editing")
+        app.buttons["編集をやめる"].firstMatch.tap()
 
         // キーボードの代わりにスタンプ
         app.buttons["スタンプ"].firstMatch.tap()
@@ -223,13 +225,13 @@ final class TalkuUITests: XCTestCase {
         app.buttons["ヨザクラ"].tap()
         app.buttons["ダーク"].firstMatch.tap()
         shot("73-themes")
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["テーマ"].buttons.firstMatch.tap()
         XCTAssertTrue(text("フォント").waitForExistence(timeout: 5))
         text("フォント").tap()
         XCTAssertTrue(app.buttons["油性マジック"].waitForExistence(timeout: 5))
         app.buttons["油性マジック"].tap()
         shot("74-fonts")
-        app.navigationBars.buttons.firstMatch.tap()
+        app.navigationBars["フォント"].buttons.firstMatch.tap()
         app.buttons["閉じる"].firstMatch.tap()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 5))
         shot("75-home-dark")
