@@ -212,6 +212,25 @@ extension UIResponder {
     @objc private func tellFirst() { UIResponder.found = self }
 }
 
+/// 起動してから最初のキーボードは、読み込みで一瞬固まり、吹き出しが遅れて付いてくる。起動のときに先に読み込んでおく
+@MainActor enum KeyboardWarmer {
+    private static var isDone = false
+
+    static func warm() {
+        guard !isDone, let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        isDone = true
+        guard UIResponder.first as? UITextInput == nil else { return }
+        let field = UITextField(frame: .zero)
+        field.isAccessibilityElement = false
+        window.addSubview(field)
+        UIView.performWithoutAnimation {
+            field.becomeFirstResponder()
+            field.resignFirstResponder()
+        }
+        field.removeFromSuperview()
+    }
+}
+
 // MARK: 指で引き下げる
 
 /// 入力欄の後ろに敷く。入力欄を下へ引くと、キーボードやスタンプの画面が指について下がる。

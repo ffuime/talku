@@ -81,6 +81,7 @@ struct RootView: View {
                 Look.shared.apply()
                 store.connect()
                 Gate.shared.enter()
+                if store.isOn { KeyboardWarmer.warm() }
             case .background:
                 leave()
                 Gate.shared.leave()
