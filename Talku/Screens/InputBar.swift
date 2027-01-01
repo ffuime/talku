@@ -13,35 +13,31 @@ struct InputBar: View {
     @State private var isPickingFile = false
     @State private var recorder = Recorder()
     /// スタンプの画面を、キーボードと同じ高さにするために覚えておく
-    @AppStorage("keyboard.height") private var keyboardHeight = 300.0
+    @AppStorage(StickerPanel.heightKey) private var keyboardHeight = 300.0
 
     private static let height: CGFloat = 50
 
     var body: some View {
         let isEmpty = talk.cleanText.isEmpty
-        VStack(spacing: 0) {
+        Group {
             if recorder.isOn {
                 recording
             } else {
-                VStack(spacing: 6) {
-                    if let mode = talk.mode { modeBar(mode) }
-                    GlassEffectContainer(spacing: 8) {
-                        HStack(alignment: .bottom, spacing: 8) {
-                            attachments(showsImage: isEmpty && !isFocused && !talk.isStamping)
-                            field(isEmpty: isEmpty)
-                        }
+                GlassEffectContainer(spacing: 8) {
+                    HStack(alignment: .bottom, spacing: 8) {
+                        attachments(showsImage: isEmpty && !isFocused && !talk.isStamping)
+                        field(isEmpty: isEmpty)
                     }
                 }
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
             }
-            if talk.isStamping {
-                StickerPanel(talk: talk)
-                    .frame(height: keyboardHeight)
-                    .background(Color.page.ignoresSafeArea())
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
         }
+        // 下へ払うと、キーボードやスタンプの画面を閉じる
+        .simultaneousGesture(DragGesture(minimumDistance: 16).onChanged { move in
+            guard move.translation.height > 24, move.translation.height > abs(move.translation.width) * 1.3 else { return }
+            putAway()
+        })
         .animation(.snappy(duration: 0.22), value: isEmpty)
         .animation(.snappy(duration: 0.22), value: isFocused)
         .onChange(of: isFocused) {
@@ -53,6 +49,8 @@ struct InputBar: View {
             }
         }
         .onChange(of: talk.focus) { isFocused = true }
+        // シートを閉じたあとに、キーボードが戻ってきて隠さないようにする
+        .onChange(of: talk.sheet?.id) { if talk.sheet != nil { isFocused = false } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             // キーボードの高さには、下の余白も入っている
@@ -66,14 +64,15 @@ struct InputBar: View {
                 withAnimation(.easeOut(duration: seconds)) { talk.isStamping = false }
             }
         }
-        .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .images)
+        .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images)
         .onChange(of: photos) {
             let picked = photos
             guard !picked.isEmpty else { return }
             photos = []
+            let group = picked.count > 1 ? UUID().uuidString : nil
             Task {
                 for item in picked {
-                    if let data = try? await item.loadTransferable(type: Data.self) { await talk.post(photo: data) }
+                    if let data = try? await item.loadTransferable(type: Data.self) { await talk.post(photo: data, group: group) }
                 }
             }
         }
@@ -129,13 +128,29 @@ struct InputBar: View {
     // MARK: 入力欄
 
     private func field(isEmpty: Bool) -> some View {
+        VStack(spacing: 0) {
+            if let mode = talk.mode {
+                modeBar(mode).transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            line(isEmpty: isEmpty)
+        }
+        .clipShape(.rect(cornerRadius: Self.height / 2))
+        .contentShape(.rect)
+        .onTapGesture { isFocused = true }
+        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.height / 2))
+        .tint(Color.brand)
+    }
+
+    private func line(isEmpty: Bool) -> some View {
         HStack(alignment: .bottom, spacing: 2) {
             TextField("メッセージ", text: $talk.text, axis: .vertical)
                 .font(.ui(.body))
                 .lineLimit(1...7)
                 .focused($isFocused)
                 .padding(.leading, 18)
-                .padding(.vertical, 14)
+                // 日本語を入れると1行が少し高くなる。それでも枠の高さが変わらないように、余白は小さめにしておく
+                .padding(.vertical, 10)
+                .frame(minHeight: Self.height)
                 .accessibilityIdentifier("message-text")
             if isEmpty, talk.mode?.isEditing != true {
                 Button(action: toggleStickers) {
@@ -149,11 +164,11 @@ struct InputBar: View {
                 sendButton.padding(5).transition(.scale.combined(with: .opacity))
             }
         }
-        .frame(minHeight: Self.height)
-        .contentShape(.rect)
-        .onTapGesture { isFocused = true }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 25))
-        .tint(Color.brand)
+    }
+
+    private func putAway() {
+        if isFocused { isFocused = false }
+        if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } }
     }
 
     private func toggleStickers() {
@@ -199,29 +214,41 @@ struct InputBar: View {
 
     // MARK: 返信・編集中
 
+    /// 入力欄の枠の中に、上からくっつける
     private func modeBar(_ mode: Talk.Mode) -> some View {
-        HStack(spacing: 10) {
-            Button { talk.jump = mode.line.id } label: {
-                HStack(spacing: 10) {
-                    QIcon(name: mode.isEditing ? "pencil" : "reply", size: 20).foregroundStyle(Color.brand)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(mode.isEditing ? "編集" : "\(Store.shared.people[mode.line.authorID]?.name ?? "")に返信").font(.ui(.caption, .semibold)).foregroundStyle(Color.brand)
-                        Text(mode.line.summary).font(.ui(.subheadline)).lineLimit(1)
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { talk.jump = mode.line.id } label: {
+                    HStack(spacing: 10) {
+                        if mode.isEditing {
+                            QIcon(name: "pencil", size: 17).foregroundStyle(Color.brand).frame(width: 30, height: 30).background(Color.brand.opacity(0.14), in: .circle)
+                        } else {
+                            Face(person: Store.shared.people[mode.line.authorID], size: 30)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(mode.isEditing ? "編集" : "\(Store.shared.people[mode.line.authorID]?.name ?? "")へ返信").font(.ui(.subheadline, .semibold))
+                            Text(mode.line.summary).font(.ui(.footnote)).foregroundStyle(.secondary)
+                        }
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        if mode.line.kind == .image, let key = mode.line.data.key {
+                            FileImage(key: key, maxPixel: 900).scaledToFill().frame(width: 34, height: 34).clipShape(.rect(cornerRadius: 8))
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
-                .contentShape(.rect)
-            }
-            .accessibilityIdentifier("mode")
-            Button { talk.cancelMode() } label: { QIcon(name: "close", size: 20).frame(width: 40, height: 44).contentShape(.rect) }
+                .accessibilityIdentifier("mode")
+                Button { talk.cancelMode() } label: {
+                    QIcon(name: "close", size: 19).foregroundStyle(.secondary).frame(width: 40, height: 44).contentShape(.rect)
+                }
                 .accessibilityLabel(mode.isEditing ? "編集をやめる" : "返信をやめる")
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .frame(height: 52)
+            Divider().padding(.horizontal, 14)
         }
-        .buttonStyle(.plain)
-        .padding(.leading, 16)
-        .padding(.trailing, 4)
-        .frame(minHeight: 50)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
-        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     // MARK: 録音
@@ -252,13 +279,17 @@ struct InputBar: View {
 }
 
 /// キーボードの代わりに出る、スタンプの一覧
-private struct StickerPanel: View {
+struct StickerPanel: View {
+    static let heightKey = "keyboard.height"
+
     let talk: Talk
 
     private let store = Store.shared
     @State private var isAdding = false
     @State private var photo: PhotosPickerItem?
     @State private var deleting: StickerItem?
+    /// 背景を抜いている途中
+    @State private var isWorking = false
 
     var body: some View {
         ScrollView {
@@ -266,9 +297,12 @@ private struct StickerPanel: View {
                 Button { isAdding = true } label: {
                     QIcon(name: "plus", size: 28)
                         .foregroundStyle(.secondary)
+                        .opacity(isWorking ? 0 : 1)
+                        .overlay { if isWorking { ProgressView() } }
                         .frame(maxWidth: .infinity, minHeight: 78)
                         .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18))
                 }
+                .disabled(isWorking)
                 .accessibilityLabel("スタンプを追加")
                 ForEach(store.stickers) { item in
                     Button { send(item) } label: {
@@ -294,11 +328,15 @@ private struct StickerPanel: View {
             .padding(.vertical, 8)
         }
         .scrollIndicators(.hidden)
+        .scrollEdgeEffectHidden(true, for: .all)
+        .clipped()
         .photosPicker(isPresented: $isAdding, selection: $photo, matching: .images)
         .onChange(of: photo) {
             guard let item = photo else { return }
             photo = nil
+            isWorking = true
             Task {
+                defer { isWorking = false }
                 guard let data = try? await item.loadTransferable(type: Data.self), let art = await Files.sticker(data) else {
                     store.notice = "画像を読み込めませんでした。"
                     return

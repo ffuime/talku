@@ -76,6 +76,8 @@ struct MessageData: Codable, Equatable {
     var width: Double?, height: Double?, seconds: Double?, lat: Double?, lng: Double?
     var size: Int?
     var icon: String?, tint: String?
+    /// 一度に選んで送った写真のまとまり
+    var group: String?
 }
 
 /// 2人で使う、自分たちのスタンプ
@@ -114,6 +116,8 @@ final class Room {
     var isMuted = false
     var readSeq = 0
     var unread = 0
+    /// 自分が「あとで返信」を付けたメッセージの数
+    var laters = 0
     var lastText: String?
 
     var tint: Tint {
@@ -211,6 +215,8 @@ struct Line: Identifiable, Equatable {
 
     var isScheduled: Bool { seq == Message.scheduled }
     var isSent: Bool { seq < Message.waiting }
+    /// トークの画面での行の番号。まとめて送った写真は、みんな同じ行に入る
+    var rowID: String { kind == .image ? data.group ?? id : id }
 
     init(_ message: Message) {
         id = message.id

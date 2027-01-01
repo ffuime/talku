@@ -46,14 +46,18 @@ struct RootView: View {
     @State private var path: [String] = []
     @State private var invited = ""
     @State private var isShowingDates = false
+    @State private var note = NoteStage()
 
     var body: some View {
         Group {
             if store.isOn {
                 NavigationStack(path: $path) {
-                    HomeScreen(isShowingDates: $isShowingDates) { room in Task { await open(room) } }
+                    HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
+                        .ignoresSafeArea(.keyboard)
                         .navigationDestination(for: String.self) { RoomDestination(id: $0) }
                 }
+                .accessibilityHidden(note.isOpen)
+                .overlay { if note.isOpen { NoteComposer(stage: note) } }
             } else {
                 StartScreen(code: $invited)
             }

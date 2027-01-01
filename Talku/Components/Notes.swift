@@ -43,6 +43,10 @@ struct NoteColumn: View {
     /// つぶやきがないときに、吹き出しに薄く出す言葉。なければ吹き出しを出さない
     var placeholder: String?
     var name: String
+    /// 書く画面へ動いているあいだ。場所は空けたまま、見えなくする
+    var isAway = false
+    /// 顔の場所が変わったことを伝える
+    var moved: (CGRect) -> Void = { _ in }
 
     var body: some View {
         // 24時間たったら、開いたままでも消えるようにする
@@ -54,8 +58,10 @@ struct NoteColumn: View {
                 VStack(spacing: isShort ? 0 : -9) {
                     bubble(note, isShort: isShort).zIndex(1)
                     Face(person: person, size: Self.faceSize)
-                        .overlay(alignment: .bottomTrailing) { statusBadge }
+                        .overlay(alignment: .bottomTrailing) { if let status = person?.status { StatusBadge(status: status) } }
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { moved($0) }
                 }
+                .opacity(isAway ? 0 : 1)
                 Text(name).font(.ui(size: 12.5)).lineLimit(1)
             }
         }
@@ -84,84 +90,82 @@ struct NoteColumn: View {
             .frame(minHeight: isShort ? 30 : 38)
             .modifier(NoteBubbleLook())
     }
+}
 
-    @ViewBuilder private var statusBadge: some View {
-        if let status = person?.status {
-            QIcon(name: status.kind.icon, style: .fill, size: 14)
-                .foregroundStyle(.white)
-                .frame(width: 27, height: 27)
-                .background(Color.brandFill, in: .circle)
-                .overlay { Circle().strokeBorder(Color.page, lineWidth: 2.5) }
-                .offset(x: 3, y: 3)
-                .transition(.scale.combined(with: .opacity))
-        }
+/// 顔の右下に出す、いまの状況
+private struct StatusBadge: View {
+    let status: Status
+    var scale: CGFloat = 1
+
+    var body: some View {
+        QIcon(name: status.kind.icon, style: .fill, size: 14 * scale)
+            .foregroundStyle(.white)
+            .frame(width: 27 * scale, height: 27 * scale)
+            .background(Color.brandFill, in: .circle)
+            .overlay { Circle().strokeBorder(Color.page, lineWidth: 2.5 * scale) }
+            .offset(x: 3 * scale, y: 3 * scale)
+            .transition(.scale.combined(with: .opacity))
     }
+}
+
+/// つぶやきを書く画面の出し入れ。一覧の顔と吹き出しが、そのまま真ん中へ動いて大きくなる
+@MainActor @Observable
+final class NoteStage {
+    fileprivate(set) var isOpen = false
+    /// 一覧での、自分の顔の場所
+    @ObservationIgnored var face = CGRect.zero
+
+    func open() { isOpen = true }
 }
 
 /// つぶやきを書く画面。自分の顔の上の吹き出しに、そのまま書き込む
 struct NoteComposer: View {
+    static let placeholder = "いまどう？"
     private static let scale: CGFloat = 1.25
 
+    let stage: NoteStage
+
     private let store = Store.shared
-    @Environment(\.dismiss) private var dismiss
-    @State private var text: String
+    @State private var text = ""
     @State private var emoji: String?
+    /// 0 なら一覧と同じ場所と大きさ、1 なら真ん中
+    @State private var progress: CGFloat = 0
+    @State private var isClosing = false
     @State private var isPicking = false
     @FocusState private var isFocused: Bool
-    private let hasNote: Bool
 
-    init() {
-        let note = Store.shared.me?.note.flatMap { $0.end > Date() ? $0 : nil }
+    init(stage: NoteStage) {
+        self.stage = stage
+        let note = Self.saved
         _text = State(initialValue: note?.text ?? "")
         _emoji = State(initialValue: note?.emoji)
-        hasNote = note != nil
     }
 
+    private static var saved: Note? { Store.shared.me?.note.flatMap { $0.end > Date() ? $0 : nil } }
     private var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var isShort: Bool { (text.isEmpty ? Self.placeholder : text).count <= 6 }
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: -11) {
-                bubble.zIndex(1)
-                Face(person: store.me, size: NoteColumn.faceSize * Self.scale)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.page)
-            .contentShape(.rect)
-            .onTapGesture { isFocused = true }
-            .safeAreaInset(edge: .bottom) {
-                HStack {
-                    Spacer()
-                    Button {
-                        store.setNote(cleanText, emoji: emoji)
-                        dismiss()
-                    } label: {
-                        Text("つぶやく").font(.ui(.subheadline, .semibold)).padding(.horizontal, 10).frame(height: 30)
-                    }
-                    .buttonStyle(.glassProminent)
-                    .tint(Color.brandFill)
-                    .disabled(cleanText.isEmpty && emoji == nil)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
-            }
-            .toolbar {
-                CloseButton { dismiss() }
-                if hasNote {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            store.setNote("", emoji: nil)
-                            dismiss()
-                        } label: {
-                            Label("つぶやきを消す", image: "q-trash")
-                        }
-                        .tint(.red)
-                    }
-                }
+        GeometryReader { geo in
+            let origin = geo.frame(in: .global).origin
+            let home = CGPoint(x: stage.face.midX - origin.x, y: stage.face.midY - origin.y)
+            let rest = CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.5 + 20)
+            ZStack {
+                Color.page
+                    .ignoresSafeArea()
+                    .opacity(progress)
+                    .onTapGesture { isFocused = true }
+                figure
+                    .scaleEffect(1 / Self.scale + (1 - 1 / Self.scale) * progress)
+                    .position(x: home.x + (rest.x - home.x) * progress, y: home.y + (rest.y - home.y) * progress)
+                buttons.opacity(progress)
             }
         }
         .tint(Color.primary)
-        .onAppear { isFocused = true }
+        .onAppear {
+            withAnimation(.spring(duration: 0.42, bounce: 0.14)) { progress = 1 }
+            isFocused = true
+        }
         .onChange(of: text) { if text.count > Note.limit { text = String(text.prefix(Note.limit)) } }
         .sensoryFeedback(.impact, trigger: isPicking) { _, isOn in isOn }
         .sheet(isPresented: $isPicking, onDismiss: { isFocused = true }) {
@@ -169,27 +173,37 @@ struct NoteComposer: View {
         }
     }
 
+    /// 一覧の NoteColumn と同じ形を、少し大きく描いたもの
+    private var figure: some View {
+        Face(person: store.me, size: NoteColumn.faceSize * Self.scale)
+            .overlay(alignment: .bottomTrailing) { if let status = store.me?.status { StatusBadge(status: status, scale: Self.scale) } }
+            .overlay(alignment: .top) {
+                bubble.fixedSize().alignmentGuide(.top) { $0[.bottom] - (isShort ? 0 : 9 * Self.scale) }
+            }
+    }
+
     private var bubble: some View {
-        TextField("いまどう？", text: $text, axis: .vertical)
-            .font(.ui(size: 14.5))
+        TextField(Self.placeholder, text: $text, axis: .vertical)
+            .font(.ui(size: (isShort ? 13.5 : 11.5) * Self.scale))
             .multilineTextAlignment(.center)
             .lineLimit(1...5)
             .focused($isFocused)
             .tint(Color.brand)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 9)
-            .frame(width: text.count > 16 ? 148 : 120)
-            .frame(minHeight: 50)
+            .padding(.horizontal, 8 * Self.scale)
+            .padding(.vertical, 6 * Self.scale)
+            .frame(width: (text.count > 16 ? 118 : 90) * Self.scale)
+            .frame(minHeight: (isShort ? 30 : 38) * Self.scale)
             .modifier(NoteBubbleLook(scale: Self.scale))
             .overlay(alignment: .topLeading) {
                 if let emoji {
-                    Button { isPicking = true } label: { Text(emoji).font(.system(size: 27)) }
+                    Button { isPicking = true } label: { Text(emoji).font(.system(size: 21 * Self.scale)) }
                         .buttonStyle(.plain)
-                        .offset(x: -11, y: -15)
+                        .offset(x: -8 * Self.scale, y: -11 * Self.scale)
                         .transition(.scale.combined(with: .opacity))
                 }
             }
             .animation(.snappy(duration: 0.2), value: text.count > 16)
+            .animation(.snappy(duration: 0.2), value: isShort)
             .animation(.snappy(duration: 0.2), value: emoji)
             .simultaneousGesture(LongPressGesture(minimumDuration: 0.45).onEnded { _ in
                 isFocused = false
@@ -197,5 +211,59 @@ struct NoteComposer: View {
             })
             .accessibilityIdentifier("note-text")
             .accessibilityAction(named: "絵文字を選ぶ") { isPicking = true }
+    }
+
+    private var buttons: some View {
+        VStack {
+            HStack {
+                round("close", "閉じる") {
+                    // 書きかけは残さず、いまのつぶやきに戻してから閉じる
+                    text = Self.saved?.text ?? ""
+                    emoji = Self.saved?.emoji
+                    close()
+                }
+                Spacer()
+                if Self.saved != nil, !isClosing {
+                    round("trash", "つぶやきを消す") {
+                        store.setNote("", emoji: nil)
+                        text = ""
+                        emoji = nil
+                        close()
+                    }
+                    .foregroundStyle(.red)
+                }
+            }
+            Spacer()
+            HStack {
+                Spacer()
+                Button {
+                    text = cleanText
+                    store.setNote(text, emoji: emoji)
+                    close()
+                } label: {
+                    Text("つぶやく").font(.ui(.subheadline, .semibold)).padding(.horizontal, 10).frame(height: 30)
+                }
+                .buttonStyle(.glassProminent)
+                .tint(Color.brandFill)
+                .disabled(cleanText.isEmpty && emoji == nil)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+    }
+
+    private func round(_ icon: String, _ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) { QIcon(name: icon, size: 24).frame(width: 44, height: 44).contentShape(.circle) }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel(title)
+    }
+
+    private func close() {
+        guard !isClosing else { return }
+        isClosing = true
+        isFocused = false
+        withAnimation(.spring(duration: 0.38, bounce: 0.1)) { progress = 0 } completion: { stage.isOpen = false }
     }
 }

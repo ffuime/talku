@@ -311,6 +311,8 @@ export class Couple extends DurableObject {
     if (!file) throw new Refusal(404, 'no_file')
     const data = { key: d.key }
     if (kind === 'image' || kind === 'sticker') Object.assign(data, { width: number(d.width, 20_000), height: number(d.height, 20_000) })
+    // 一度に選んで送った写真のまとまり
+    if (kind === 'image' && d.group != null) { need(isText(d.group, 36) && UUID.test(d.group)); data.group = d.group }
     if (kind === 'voice') data.seconds = number(d.seconds, 7200)
     if (kind === 'file') {
       need(isText(d.name, 200) && d.name)
@@ -612,13 +614,18 @@ export class Couple extends DurableObject {
     }
   }
 
-  /** その日の記念日。id が start のものは付き合った日で、100日ごとと1年ごとの節目も知らせる */
+  /** その日の記念日。id が start のものは付き合った日で、100日ごと、1ヶ月ごと、1年ごとの節目も知らせる */
   notices(now) {
     const found = []
     for (const d of this.rows('SELECT * FROM dates WHERE deleted = 0 ORDER BY day')) {
       if (d.id === 'start') {
         const days = dayNumber(now) - dayNumber(d.day) + 1, years = Number(now.slice(0, 4)) - Number(d.day.slice(0, 4))
         if (years > 0 && isSameDay(d.day, now)) found.push(`今日で${years}周年です`)
+        const [y, m, day] = now.split('-').map(Number), [fromY, fromM, fromDay] = d.day.split('-').map(Number), months = (y - fromY) * 12 + m - fromM
+        // 31日のない月では、その月の最後の日にする
+        if (months > 0 && months % 12 && day === Math.min(fromDay, new Date(Date.UTC(y, m, 0)).getUTCDate())) {
+          found.push(`今日で${months > 12 ? `${Math.floor(months / 12)}年` : ''}${months % 12}ヶ月です`)
+        }
         if (days > 0 && days % 100 === 0) found.push(`今日で${days}日目です`)
       } else if (d.day === now || (d.yearly && d.day < now && isSameDay(d.day, now))) found.push(`今日は「${d.name}」です`)
     }
@@ -745,6 +752,13 @@ export class Couple extends DurableObject {
         counted.add(m.room)
         id = m.room
         body = `${this.first('SELECT count(*) AS n FROM messages WHERE room = ? AND author = ? AND seq > ? AND gone = 0 AND due IS NULL', m.room, me, room.read).n}件のメッセージ`
+      } else if (m.kind === 'image' && JSON.parse(m.data).group) {
+        // まとめて送った写真は、1つの通知の枚数を増やしていく
+        id = JSON.parse(m.data).group
+        if (counted.has(id)) continue
+        counted.add(id)
+        const { n } = this.first('SELECT count(*) AS n FROM messages WHERE room = ? AND author = ? AND gone = 0 AND due IS NULL AND data LIKE ?', m.room, me, `%"group":"${id}"%`)
+        if (n > 1) body = `写真を${n}枚送信しました`
       }
       this.sql.exec('INSERT OR IGNORE INTO pushed VALUES (?, ?, ?)', partner.id, m.room, id)
       jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...icon }))

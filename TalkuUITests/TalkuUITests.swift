@@ -38,6 +38,19 @@ final class TalkuUITests: XCTestCase {
             .press(forDuration: 0.05, thenDragTo: element.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.5)))
     }
 
+    /// キーボードの上の、見える所まで少しずつ送る
+    private func reveal(_ element: XCUIElement) {
+        let height = app.frame.height
+        for _ in 0..<16 {
+            let y = element.exists ? element.frame.midY : -1
+            if y > height * 0.2, y < height * 0.44 { return }
+            // 上にあるなら下へ、下にあるなら上へ引く
+            let (from, to) = y < height * 0.3 ? (0.28, 0.44) : (0.44, 0.28)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: to)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+    }
+
     func testHome() {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
@@ -70,6 +83,17 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["通知OFF"].waitForExistence(timeout: 5))
         shot("06-menu")
         app.buttons["通知OFF"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["通知OFF"].waitForNonExistence(timeout: 5))
+
+        // 長押しで出る見本を押すと、そのルームが開く
+        row("メイン").press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["非表示"].waitForExistence(timeout: 5))
+        shot("06-preview")
+        text("中で待ってて").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 8))
+        shot("06-preview-opened")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["選択"].waitForExistence(timeout: 5))
 
         // 選んでまとめて非表示にし、設定から戻す
         app.buttons["選択"].firstMatch.tap()
@@ -130,6 +154,7 @@ final class TalkuUITests: XCTestCase {
 
         // 左へ払って返信
         let wish = text("ここ行きたい")
+        reveal(wish)
         drag(wish, from: 0.9, to: -0.2)
         XCTAssertTrue(app.buttons["返信をやめる"].waitForExistence(timeout: 5))
         field.typeText("ok")
@@ -138,14 +163,11 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["返信をやめる"].waitForNonExistence(timeout: 5))
         shot("55-replied")
 
-        // 送ると下まで動くので、上へ戻ってから編集する
-        app.swipeDown()
+        // 下へ払うと、キーボードが閉じる
+        field.swipeDown()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         let mine = text("2日目に行こう")
-        // 入力欄に隠れていたら、見える所まで少しずつ送る
-        for _ in 0..<5 where mine.frame.maxY > app.frame.height * 0.48 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
-            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33)), withVelocity: .slow, thenHoldForDuration: 0.3)
-        }
+        reveal(mine)
         menu(mine)
         XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
         shot("52-menu-mine")
@@ -158,6 +180,10 @@ final class TalkuUITests: XCTestCase {
         app.buttons["スタンプ"].firstMatch.tap()
         XCTAssertTrue(app.buttons["スタンプを追加"].waitForExistence(timeout: 5))
         shot("56-stickers")
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
+        shot("56-stickers-scrolled")
+        high.press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.2)
         app.buttons["ハート"].firstMatch.tap()
         shot("57-sticker-sent")
 
@@ -191,6 +217,12 @@ final class TalkuUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).firstMatch.tap()
         Thread.sleep(forTimeInterval: 1)
         shot("64-jumped")
+        // リアクションを選ぶと、メニューも閉じる
+        menu(text("ここ行きたい"))
+        XCTAssertTrue(app.buttons["👍"].waitForExistence(timeout: 5))
+        app.buttons["👍"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["自分の画面から削除"].waitForNonExistence(timeout: 5))
+        shot("64-reacted")
         menu(text("ここ行きたい"))
         XCTAssertTrue(app.buttons["返信"].waitForExistence(timeout: 5))
         shot("65-menu-partner")
@@ -200,6 +232,49 @@ final class TalkuUITests: XCTestCase {
         app.buttons["返信ツリー"].firstMatch.tap()
         XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
         shot("67-tree")
+    }
+
+    /// まとめて送った写真、大きく見る画面
+    func testPhotos() {
+        launch()
+        XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
+        row("旅行の計画").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 5))
+        let photo = app.buttons["写真"].firstMatch
+        reveal(photo)
+        shot("80-album")
+        photo.tap()
+        XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5))
+        shot("81-viewer")
+        app.swipeLeft()
+        shot("82-viewer-next")
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        middle.doubleTap()
+        shot("83-viewer-zoomed")
+        middle.doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        // 少しだけ動かすと戻り、大きく払うと閉じる
+        middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: 0.56)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5))
+        middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.85)))
+        XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
+        shot("84-viewer-closed")
+        app.buttons["写真"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["返信"].waitForExistence(timeout: 5))
+        app.buttons["返信"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["返信をやめる"].waitForExistence(timeout: 5))
+        shot("85-viewer-reply")
+        app.buttons["返信をやめる"].firstMatch.tap()
+
+        app.buttons["その他"].firstMatch.tap()
+        app.buttons["写真とファイル"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
+        shot("86-files")
+        app.buttons.matching(identifier: "写真").allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5))
+        shot("87-files-viewer")
+        app.buttons["閉じる"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
     }
 
     /// 記念日、テーマ、フォント
@@ -270,8 +345,13 @@ final class TalkuUITests: XCTestCase {
         XCUIDevice.shared.press(.home)
         Thread.sleep(forTimeInterval: 2)
         shot("33-island")
-        springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
-        XCTAssertTrue(springboard.buttons["終了"].waitForExistence(timeout: 15))
+        // シミュレータでは、出てくるまで時間がかかることがある
+        for _ in 0..<4 {
+            Thread.sleep(forTimeInterval: 4)
+            springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.035)).press(forDuration: 1.3)
+            if springboard.buttons["終了"].waitForExistence(timeout: 8) { break }
+        }
+        XCTAssertTrue(springboard.buttons["終了"].exists)
         // シミュレータでは、中身が描かれるまで時間がかかる
         Thread.sleep(forTimeInterval: 8)
         shot("34-island-open")

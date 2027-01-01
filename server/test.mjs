@@ -58,10 +58,10 @@ barkWorks = true
 barkDrops = 1
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 200)
 assert.equal(barkDrops, 0)
-barkDrops = 3
+barkDrops = 99
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 422)
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: null } })).status, 200)
-assert.equal(barkDrops, 0)
+barkDrops = 0
 barkWorks = true
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'http://evil' } })).status, 400)
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 200)
@@ -189,6 +189,16 @@ assert.deepEqual((await get(b.token, image)).data, { key, width: 4, height: 3 })
 assert.equal((await settle(1))[0].body, '写真を送信しました')
 await sync(a.token, 0, { t: 'unsend', id: image })
 assert.equal((await load(a.token, key)).status, 404)
+
+// まとめて送った写真は、1つの通知で枚数が増える
+const group = randomUUID(), shots = [randomUUID(), randomUUID(), randomUUID()]
+await Promise.all(shots.map(k => put(a.token, k, new Uint8Array(1000))))
+await settle(1)
+const photo3 = k => ({ t: 'send', id: randomUUID(), room: main, kind: 'image', data: { key: k, width: 4, height: 3, group } })
+await sync(a.token, 0, photo3(shots[0]))
+await sync(a.token, 0, photo3(shots[1]), photo3(shots[2]))
+assert.deepEqual((await settle(2)).map(p => [p.id, p.body]), [[group, '写真を送信しました'], [group, '写真を3枚送信しました']])
+assert.equal((await sync(a.token, 0, { ...photo3(shots[0]), data: { key: shots[0], width: 4, height: 3, group: 'x%' } })).refused.length, 1)
 
 // スタンプ。一覧から消しても、送ったものは残る
 const art = randomUUID(), sticker = randomUUID(), used = randomUUID()

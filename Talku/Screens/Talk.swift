@@ -40,7 +40,10 @@ final class Talk {
     var jump: String?
     /// 飛んだ先で、一瞬だけ色を付ける
     var flash: String?
-    /// 大きく開いている写真やファイル
+    /// 大きく開いている写真
+    var photo: Line?
+    let spots = Spots(radius: 18, pixel: 900)
+    /// 開いているファイル
     var preview: URL?
     var isStamping = false
     /// 増えるたびに、入力欄へ移る
@@ -94,12 +97,13 @@ final class Talk {
         withAnimation { store.send(kind, text: text, data: data, file: file, to: room, way: way) }
     }
 
-    func post(photo raw: Data) async {
+    /// group は、一度に選んだ写真のまとまり
+    func post(photo raw: Data, group: String? = nil) async {
         guard let photo = await Files.photo(raw) else {
             store.notice = "写真を読み込めませんでした。"
             return
         }
-        post(.image, data: MessageData(key: UUID().uuidString, width: photo.size.width, height: photo.size.height), file: photo.data)
+        post(.image, data: MessageData(key: UUID().uuidString, width: photo.size.width, height: photo.size.height, group: group), file: photo.data)
     }
 
     func post(fileAt url: URL) {
@@ -119,8 +123,9 @@ final class Talk {
 
     // MARK: メッセージへの操作
 
-    func toggle(_ line: Line) {
-        if selection?.remove(line.id) == nil { selection?.insert(line.id) }
+    func toggle(_ lines: [Line]) {
+        let ids = Set(lines.map(\.id))
+        if selection?.isDisjoint(with: ids) == false { selection?.subtract(ids) } else { selection?.formUnion(ids) }
     }
 
     func react(_ line: Line, _ emoji: String) { change(line) { store.react($0, emoji) } }
@@ -141,8 +146,10 @@ final class Talk {
         withAnimation(.snappy) { action(message) }
     }
 
-    /// 写真やファイルを大きく開く。開く画面のために、名前を付けて写しを作る
-    func open(_ line: Line) { Task { preview = await Self.copy(line) } }
+    /// 写真は自前の画面で、ファイルはiOSの画面で開く
+    func open(_ line: Line) {
+        if line.kind == .image { withoutAnimation { photo = line } } else { Task { preview = await Self.copy(line) } }
+    }
 
     static func copy(_ line: Line) async -> URL? {
         guard let key = line.data.key, let url = await Files.load(key) else {

@@ -18,7 +18,9 @@ import SwiftUI
         }
         precondition(BarkScreen.key(from: "https://example.com/") == nil)
         let noon = Days.date("2027-01-01")!
-        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["1周年", "400日目", "500日目", "600日目"])
+        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["11ヶ月", "1周年", "1年1ヶ月", "400日目", "1年2ヶ月", "1年3ヶ月"])
+        precondition(Days.milestones(from: Days.date("2026-12-31")!, after: noon).last?.title == "1周年")
+        precondition(Days.passed(from: Days.date("2026-02-14")!, to: noon) == "10ヶ月と18日")
 
         let container = try! ModelContainer(for: Room.self, Message.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
@@ -85,6 +87,7 @@ import SwiftUI
         made["memo"]?.unread = 1
         made["secret"]?.unread = 1
         made["trip"]?.isPinned = true
+        made["trip"]?.laters = 1
         made["trip"]?.isMuted = true
         try? context.save()
     }
@@ -97,6 +100,11 @@ import SwiftUI
             context.insert(message)
             seq += 1
             return message
+        }
+        let album = [("torii", 0xF3C9B8, 0xC2452D, 360.0, 480.0), ("cherry-blossom", 0xF9DCE6, 0xD86C93, 480, 360), ("castle", 0xD9E4EE, 0x4A6079, 480, 480), ("onsen", 0xE6DDF2, 0x7A5EA8, 400, 480)]
+        for (index, (icon, back, front, width, height)) in album.enumerated() {
+            Files.demo(face(icon, UIColor(hex: UInt32(back)), UIColor(hex: UInt32(front)), CGSize(width: width, height: height)), "demo-album-\(index)")
+            add("1", 100, .image, "", MessageData(key: "demo-album-\(index)", width: width, height: height, group: "demo-album"))
         }
         add("2", 90, .image, "", MessageData(key: "demo-photo", width: 480, height: 480))
         let question = add("2", 89, .text, "ここ行きたい！ https://ffui.me/")
@@ -111,12 +119,11 @@ import SwiftUI
         context.insert(Message(roomID: "trip", authorID: "1", text: "いよいよ明日だね！", sentAt: now.addingTimeInterval(24 * 3600), seq: Message.scheduled))
     }
 
-    private static func face(_ icon: String, _ back: UIColor, _ front: UIColor) -> UIImage {
-        let size = CGSize(width: 480, height: 480)
+    private static func face(_ icon: String, _ back: UIColor, _ front: UIColor, _ size: CGSize = CGSize(width: 480, height: 480)) -> UIImage {
         return UIGraphicsImageRenderer(size: size).image { renderer in
             back.setFill()
             renderer.fill(CGRect(origin: .zero, size: size))
-            UIImage(named: "q-\(icon)-fill")?.withTintColor(front).draw(in: CGRect(x: 70, y: 90, width: 340, height: 340))
+            UIImage(named: "q-\(icon)-fill")?.withTintColor(front).draw(in: CGRect(x: size.width / 2 - 170, y: size.height / 2 - 150, width: 340, height: 340))
         }
     }
 }

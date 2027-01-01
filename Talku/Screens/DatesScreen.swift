@@ -31,19 +31,34 @@ enum Days {
         return [passed, passed + 1].lazy.compactMap { calendar.date(byAdding: .year, value: $0, to: day) }.first { $0 >= today }
     }
 
-    /// 付き合ってからの節目。100日ごとと1年ごと
-    static func milestones(from start: Date, after today: Date = Days.today, count: Int = 4) -> [(title: String, day: Date)] {
+    /// 付き合ってからの節目。1ヶ月ごと、1年ごと、100日ごと。次の周年は、先でも必ず入れる
+    static func milestones(from start: Date, after today: Date = Days.today, count: Int = 6) -> [(title: String, day: Date)] {
         let passed = between(start, today) + 1
         let hundred = max(1, (passed + 99) / 100)
         let days = (0..<count).compactMap { step -> (title: String, day: Date)? in
             let number = (hundred + step) * 100
             return calendar.date(byAdding: .day, value: number - 1, to: start).map { ("\(number)日目", $0) }
         }
-        let year = max(1, calendar.dateComponents([.year], from: start, to: today).year ?? 0)
-        let years = (year...(year + 2)).compactMap { number -> (title: String, day: Date)? in
-            calendar.date(byAdding: .year, value: number, to: start).map { ("\(number)周年", $0) }
+        let month = max(1, calendar.dateComponents([.month], from: start, to: today).month ?? 0)
+        let months = (month...(month + 13)).compactMap { number -> (title: String, day: Date)? in
+            calendar.date(byAdding: .month, value: number, to: start).map { (number % 12 == 0 ? "\(number / 12)周年" : span(number), $0) }
         }
-        return Array((days + years).filter { $0.day >= today }.sorted { $0.day < $1.day }.prefix(count))
+        let coming = (days + months).filter { $0.day >= today }.sorted { $0.day < $1.day }
+        let near = Array(coming.prefix(count))
+        guard !near.contains(where: { $0.title.hasSuffix("周年") }), let year = coming.first(where: { $0.title.hasSuffix("周年") }) else { return near }
+        return near + [year]
+    }
+
+    /// 1年2ヶ月、のような長さ
+    static func span(_ months: Int) -> String {
+        (months >= 12 ? "\(months / 12)年" : "") + (months % 12 > 0 ? "\(months % 12)ヶ月" : "")
+    }
+
+    /// 付き合ってからの長さ。1ヶ月に満たなければ nil
+    static func passed(from start: Date, to today: Date = Days.today) -> String? {
+        let parts = calendar.dateComponents([.month, .day], from: start, to: today)
+        guard let months = parts.month, months > 0 else { return nil }
+        return span(months) + (parts.day.map { $0 > 0 ? "と\($0)日" : "" } ?? "")
     }
 
     static func left(_ date: Date) -> String {
@@ -148,6 +163,7 @@ struct DatesScreen: View {
                             Text("\(count + 1)").font(.ui(size: 58, .bold).monospacedDigit()).foregroundStyle(Color.brand)
                             Text("日目").font(.ui(.title3, .semibold))
                         }
+                        if let passed = Days.passed(from: day) { Text(passed).font(.ui(.headline)) }
                     } else {
                         Text(Days.left(day)).font(.ui(size: 40, .bold)).foregroundStyle(Color.brand)
                     }

@@ -66,6 +66,8 @@ final class Store {
         if let data = try? Data(contentsOf: Store.defaultFile), let saved = try? JSONDecoder().decode(Saved.self, from: data) { state = saved }
         if state.owner != owner { wipe() }
         publish()
+        // 数え方が変わった版に上げたときのために、始めに数え直す
+        for room in (try? context.fetch(FetchDescriptor<Room>())) ?? [] { try? refresh(room) }
         isOn = account != nil
     }
 
@@ -197,7 +199,10 @@ final class Store {
             room.lastText = message.summary
             room.updatedAt = message.sentAt
         }
-        if let reply = way.reply, let target = self.message(reply), target.laterBy == myID { target.laterBy = nil }
+        if let reply = way.reply, let target = self.message(reply), target.laterBy == myID {
+            target.laterBy = nil
+            room.laters = max(0, room.laters - 1)
+        }
         enqueue(Op(t: "send", id: message.id, room: room.id, text: text, kind: kind.rawValue, hidden: way.isHidden, data: data, reply: way.reply,
                    silent: way.isSilent, due: way.due.map { Int($0.milliseconds) }, upload: file == nil ? nil : data?.key))
     }
@@ -231,6 +236,7 @@ final class Store {
     func setLater(_ message: Message, _ value: Bool) {
         message.laterBy = value ? myID : nil
         enqueue(Op(t: "later", id: message.id, value: value))
+        touch(message.roomID)
     }
 
     /// 自分の画面からだけ消す
@@ -272,6 +278,15 @@ final class Store {
         let all = (try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id },
                                                                sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)]))) ?? []
         return all.filter(matches).map(Line.init)
+    }
+
+    /// いちばん新しいものから limit 件。古い順に並べて返す
+    func recent(in room: Room, limit: Int) -> [Line] {
+        let id = room.id, scheduled = Message.scheduled
+        var fetch = FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.seq < scheduled },
+                                             sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)])
+        fetch.fetchLimit = limit
+        return ((try? context.fetch(fetch)) ?? []).reversed().map(Line.init)
     }
 
     // MARK: スタンプと記念日
@@ -614,13 +629,14 @@ final class Store {
 
     /// 一覧に出す、最後のメッセージと未読の数を数え直す
     private func refresh(_ room: Room) throws {
-        let id = room.id, mine = myID, read = room.readSeq, scheduled = Message.scheduled
+        let id = room.id, mine = myID, read = room.readSeq, scheduled = Message.scheduled, marker: String? = myID
         var last = FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.seq < scheduled }, sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)])
         last.fetchLimit = 1
         let message = try context.fetch(last).first
         room.lastText = message?.summary
         room.updatedAt = message?.sentAt ?? room.createdAt
         room.unread = try context.fetchCount(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.authorID != mine && $0.seq > read }))
+        room.laters = try context.fetchCount(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.laterBy == marker }))
     }
 
     // MARK: つなぎっぱなしの通信

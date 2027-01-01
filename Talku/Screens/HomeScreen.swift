@@ -3,12 +3,12 @@ import SwiftUI
 
 struct HomeScreen: View {
     @Binding var isShowingDates: Bool
+    let note: NoteStage
     let open: (Room) -> Void
 
     private let store = Store.shared
     @Query private var rooms: [Room]
     @State private var isShowingSettings = false
-    @State private var isWritingNote = false
     @State private var isInviting = false
     @State private var editor: Editor?
     @State private var deleting: [Room] = []
@@ -66,7 +66,6 @@ struct HomeScreen: View {
         .safeAreaBar(edge: .bottom) { if let selection { actions(shown.filter { selection.contains($0.id) }) } }
         .sheet(isPresented: $isShowingSettings) { SettingsScreen() }
         .sheet(isPresented: $isShowingDates) { DatesScreen() }
-        .fullScreenCover(isPresented: $isWritingNote) { NoteComposer() }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .sheet(item: $editor) { RoomEditor(room: $0.room) }
         .alert(deleting.count > 1 ? "\(deleting.count)個のルームを削除しますか？" : "「\(deleting.first?.name ?? "")」を削除しますか？",
@@ -95,8 +94,9 @@ struct HomeScreen: View {
 
     private var notes: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            Button { isWritingNote = true } label: {
-                NoteColumn(person: store.me, placeholder: "いまどう？", name: store.me?.name ?? "")
+            Button { note.open() } label: {
+                // 書く画面が開いているあいだは、そちらへ動いていったように見せる
+                NoteColumn(person: store.me, placeholder: NoteComposer.placeholder, name: store.me?.name ?? "", isAway: note.isOpen) { note.face = $0 }
                     .frame(maxWidth: .infinity)
                     .contentShape(.rect)
             }
@@ -203,7 +203,7 @@ struct HomeScreen: View {
                 Button { editor = .edit(room) } label: { Label("編集", image: "q-pencil-fill") }.tint(.orange)
             }
         }
-        .contextMenu { if selection == nil { menu(room) } }
+        .background { RoomPeek(room: room, isOn: selection == nil) { menu(room) } open: { open(room) } }
     }
 
     private func pinButton(_ room: Room, style: String = "") -> some View {
@@ -212,20 +212,19 @@ struct HomeScreen: View {
         }
     }
 
-    @ViewBuilder private func menu(_ room: Room) -> some View {
-        Section {
-            if room.unread > 0 {
-                Button { withAnimation { store.read(room) } } label: { Label("既読", image: "q-mail-open") }
-            }
-            pinButton(room)
-            Button { editor = .edit(room) } label: { Label("編集", image: "q-pencil") }
-            LockButton(room: room)
-            MuteButton(room: room)
-            Button { withAnimation { store.setHidden([room], true) } } label: { Label("非表示", image: "q-eye-off") }
+    private func menu(_ room: Room) -> UIMenu {
+        func item(_ title: String, _ icon: String, isRed: Bool = false, run: @escaping () -> Void) -> UIAction {
+            UIAction(title: title, image: UIImage(named: "q-\(icon)"), attributes: isRed ? .destructive : []) { _ in withAnimation { run() } }
         }
-        Section {
-            Button(role: .destructive) { deleting = [room] } label: { Label("削除", image: "q-trash") }.tint(.red)
-        }
+        var items: [UIMenuElement] = []
+        if room.unread > 0 { items.append(item("既読", "mail-open") { store.read(room) }) }
+        items.append(item(room.isPinned ? "ピン留めを外す" : "ピン留め", room.isPinned ? "pin-off" : "pin") { store.setPinned([room], !room.isPinned) })
+        items.append(item("編集", "pencil") { editor = .edit(room) })
+        items.append(item(room.isLocked ? "ロックを外す" : "ロック", room.isLocked ? "unlock" : "lock-4") { LockButton.toggle(room) })
+        items.append(item(room.isMuted ? "通知ON" : "通知OFF", room.isMuted ? "bell-2" : "bell-off") { store.setMuted(room, !room.isMuted) })
+        items.append(item("非表示", "eye-off") { store.setHidden([room], true) })
+        return UIMenu(children: [UIMenu(options: .displayInline, children: items),
+                                 UIMenu(options: .displayInline, children: [item("削除", "trash", isRed: true) { deleting = [room] }])])
     }
 
     private func actions(_ targets: [Room]) -> some View {
@@ -266,12 +265,16 @@ struct LockButton: View {
 
     var body: some View {
         Button {
-            Task {
-                if room.isLocked, await !Guard.shared.pass("「\(room.name)」のロックを外します") { return }
-                withAnimation { Store.shared.setLocked(room, !room.isLocked) }
-            }
+            Self.toggle(room)
         } label: {
             room.isLocked ? Label("ロックを外す", image: "q-unlock") : Label("ロック", image: "q-lock-4")
+        }
+    }
+
+    static func toggle(_ room: Room) {
+        Task {
+            if room.isLocked, await !Guard.shared.pass("「\(room.name)」のロックを外します") { return }
+            withAnimation { Store.shared.setLocked(room, !room.isLocked) }
         }
     }
 }
@@ -316,14 +319,29 @@ struct RoomRow: View {
                     if room.isMuted { mark("bell-off", label: "通知OFF") }
                     if room.lastText != nil { Text(room.updatedAt.listLabel).font(.ui(.caption)).foregroundStyle(.secondary) }
                 }
-                if room.unread > 0 {
-                    Text(room.unread > 99 ? "99+" : "\(room.unread)")
-                        .font(.ui(.caption, .semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 21, minHeight: 21)
-                        .background(Color.brandFill, in: .capsule)
-                        .accessibilityLabel("未読\(room.unread)件")
+                HStack(spacing: 5) {
+                    if room.laters > 0 {
+                        HStack(spacing: 3) {
+                            QIcon(name: "bookmark", style: .fill, size: 11)
+                            Text("\(room.laters)").font(.ui(.caption, .semibold).monospacedDigit())
+                        }
+                        .foregroundStyle(Color.brand)
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 21)
+                        .background(Color.brand.opacity(0.14), in: .capsule)
+                        .accessibilityElement()
+                        .accessibilityLabel("あとで返信\(room.laters)件")
+                        .transition(.scale.combined(with: .opacity))
+                    }
+                    if room.unread > 0 {
+                        Text(room.unread > 99 ? "99+" : "\(room.unread)")
+                            .font(.ui(.caption, .semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 21, minHeight: 21)
+                            .background(Color.brandFill, in: .capsule)
+                            .accessibilityLabel("未読\(room.unread)件")
+                    }
                 }
             }
         }

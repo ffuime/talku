@@ -1,5 +1,7 @@
+import CoreImage
 import ImageIO
 import UIKit
+import Vision
 
 /// 写真やファイルの置き場所。送り終わるまでは消えない所に、そのあとはいつでも取り直せるのでキャッシュに置く
 @MainActor enum Files {
@@ -66,12 +68,57 @@ import UIKit
         }.value
     }
 
-    /// スタンプは、透けた所を残したいのでPNGにする
+    /// 背景を抜き、余白を落として、正方形に収める。もともと透けている画像は、そのまま使う
     nonisolated static func sticker(_ data: Data) async -> Data? {
         await Task.detached(priority: .userInitiated) { () -> Data? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, 512) else { return nil }
-            return UIImage(cgImage: image).pngData()
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, 1024) else { return nil }
+            let isClear = content(of: image).isClear
+            let art = isClear ? image : cutOut(image) ?? image
+            let box = content(of: art).box
+            guard let trimmed = box.isEmpty ? art : art.cropping(to: box) else { return nil }
+            let side: CGFloat = 512, margin: CGFloat = 10, format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = false
+            let scale = (side - margin * 2) / CGFloat(max(trimmed.width, trimmed.height))
+            let size = CGSize(width: CGFloat(trimmed.width) * scale, height: CGFloat(trimmed.height) * scale)
+            return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).pngData { _ in
+                UIImage(cgImage: trimmed).draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2, width: size.width, height: size.height))
+            }
         }.value
+    }
+
+    /// 写っているものだけを切り抜く。見つからなければ nil
+    nonisolated private static func cutOut(_ image: CGImage) -> CGImage? {
+        let request = VNGenerateForegroundInstanceMaskRequest(), handler = VNImageRequestHandler(cgImage: image)
+        guard (try? handler.perform([request])) != nil, let found = request.results?.first, !found.allInstances.isEmpty,
+              let buffer = try? found.generateMaskedImage(ofInstances: found.allInstances, from: handler, croppedToInstancesExtent: false) else { return nil }
+        let picture = CIImage(cvPixelBuffer: buffer)
+        return CIContext().createCGImage(picture, from: picture.extent)
+    }
+
+    /// 透けていない所の範囲と、透けた所があるかどうか
+    nonisolated private static func content(of image: CGImage) -> (box: CGRect, isClear: Bool) {
+        let width = image.width, height = image.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let isDrawn = pixels.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard isDrawn else { return (.zero, false) }
+        var left = width, right = -1, top = height, bottom = -1, clear = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                if pixels[(y * width + x) * 4 + 3] < 16 { clear += 1; continue }
+                left = min(left, x)
+                right = max(right, x)
+                top = min(top, y)
+                bottom = max(bottom, y)
+            }
+        }
+        guard right >= left, bottom >= top else { return (.zero, true) }
+        return (CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1), clear * 50 > width * height)
     }
 
     nonisolated private static func shrink(_ source: CGImageSource, _ maxPixel: CGFloat) -> CGImage? {

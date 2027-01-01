@@ -32,9 +32,11 @@ private struct RoomTalk: View {
     /// いちばん下より、さらに下まで行っている
     @State private var isOver = false
     @State private var isMoving = false
+    @State private var height: CGFloat = 800
     @State private var isEditing = false
     @State private var isDeleting = false
     @State private var isHiding = false
+    @AppStorage(StickerPanel.heightKey) private var keyboardHeight = 300.0
 
     private var room: Room { talk.room }
 
@@ -51,9 +53,7 @@ private struct RoomTalk: View {
 
     var body: some View {
         let lines = latest.reversed().map(Line.init)
-        let known = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let replied = Set(lines.compactMap(\.replyID))
-        let partnerLast = lines.last { $0.authorID != store.myID }?.seq ?? 0
+        let rows = TalkRow.make(lines, in: room.id)
         let newest = lines.last { !$0.isScheduled }
 
         ScrollView {
@@ -61,10 +61,7 @@ private struct RoomTalk: View {
                 if latest.count >= limit {
                     ProgressView().padding(20).onAppear { load(nil) }
                 }
-                ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                    row(line, after: index > 0 ? lines[index - 1] : nil, before: index + 1 < lines.count ? lines[index + 1] : nil,
-                        quoted: line.replyID.flatMap { known[$0] }, hasTree: line.replyID != nil || replied.contains(line.id), partnerLast: partnerLast)
-                }
+                ForEach(rows) { TalkRowView(row: $0, talk: talk) }
             }
             .scrollTargetLayout()
             .padding(.horizontal, 10)
@@ -75,7 +72,9 @@ private struct RoomTalk: View {
         .scrollDismissesKeyboard(.interactively)
         // ルーム名に、流れてきた文字が重ならないようにする
         .scrollEdgeEffectStyle(.hard, for: .top)
+        .scrollEdgeEffectStyle(.soft, for: .bottom)
         .background(Color.page)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onTapGesture { if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } } }
         .onScrollGeometryChange(for: Bool.self) { geo in
             geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height > geo.contentInsets.top + 160
@@ -95,15 +94,28 @@ private struct RoomTalk: View {
         }
         .onChange(of: newest?.id) {
             // 上のほうを読んでいるときは動かさない。自分が送ったときは下まで行く
-            if !isAway || newest?.authorID == store.myID { withAnimation { position.scrollTo(edge: .bottom) } }
+            if !isAway || newest?.authorID == store.myID { goDown() }
         }
         .onChange(of: lines.count(where: \.isScheduled)) { old, new in
-            if new > old { withAnimation { position.scrollTo(edge: .bottom) } }
+            if new > old { goDown() }
         }
         .onChange(of: talk.jump) { if let id = talk.jump { jump(to: id) } }
         .overlay(alignment: .bottomTrailing) { if isAway { bottomButton } }
         .safeAreaBar(edge: .bottom) {
             if talk.selection != nil { selectionBar(lines) } else { InputBar(talk: talk) }
+        }
+        // 入力欄と同じ入れ物に置くと、スタンプを送った分だけ、ぼかしが吹き出しの上まで広がってしまう
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if talk.isStamping, talk.selection == nil {
+                StickerPanel(talk: talk)
+                    .frame(height: keyboardHeight)
+                    .background(Color.page.ignoresSafeArea())
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .fullScreenCover(item: $talk.photo) { line in
+            PhotoViewer(room: room, start: line, spots: talk.spots) { follow($0) } closed: { talk.photo = nil } reply: { talk.reply(to: $0) }
+                .presentationBackground(.clear)
         }
         .navigationTitle(room.name)
         .toolbarTitleDisplayMode(.inline)
@@ -199,53 +211,37 @@ private struct RoomTalk: View {
             .ignoresSafeArea()
     }
 
-    private func row(_ line: Line, after previous: Line?, before next: Line?, quoted: Line?, hasTree: Bool, partnerLast: Int) -> some View {
-        let calendar = Calendar.current
-        func isTogether(_ a: Line, _ b: Line) -> Bool {
-            a.authorID == b.authorID && a.isScheduled == b.isScheduled && (a.isScheduled || calendar.isDate(a.sentAt, inSameDayAs: b.sentAt))
-        }
-        let isNewDay = !line.isScheduled && (previous.map { !calendar.isDate($0.sentAt, inSameDayAs: line.sentAt) } ?? true)
-        let isLast = next.map { !isTogether(line, $0) } ?? true
-        let isMine = line.authorID == store.myID
-        let partnerRead = store.partnerReads[room.id] ?? 0
-        let isRead = isMine && line.isSent && line.seq <= partnerRead
-        let time = line.sentAt.timeLabel
-        // 同じ時刻が続くあいだは、最後にだけ出す。既読の境目では、途中でも出す
-        let hidesTime = !isLast && next.map { $0.sentAt.timeLabel == time && (!$0.isSent || !isMine || ($0.seq <= partnerRead) == isRead) } ?? false
-        let isFresh = Date().timeIntervalSince(line.sentAt) < 24 * 60 * 60
-        let canUnsend = isMine && isFresh && line.seq > partnerLast && line.laterBy == nil && line.reactions.keys.allSatisfy { $0 == store.myID }
-
-        return VStack(spacing: 0) {
-            if isNewDay {
-                Text(line.sentAt.dayLabel)
-                    .font(.ui(.caption, .medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.top, 18)
-                    .padding(.bottom, 10)
-            }
-            MessageRow(line: line, talk: talk, isMine: isMine, isLast: isLast, time: hidesTime ? nil : time, isRead: isRead,
-                       quote: quote(line, quoted), hasTree: hasTree, canUnsend: canUnsend)
-                .padding(.top, isNewDay || previous.map { isTogether($0, line) } == true ? 3 : 14)
+    /// いちばん下へ。シートやキーボードが閉じて高さが変わることがあるので、そのあとでもう一度合わせる
+    private func goDown() {
+        withAnimation { position.scrollTo(edge: .bottom) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            if !isMoving, talk.jump == nil { withAnimation(.snappy(duration: 0.25)) { position.scrollTo(edge: .bottom) } }
         }
     }
 
-    private func quote(_ line: Line, _ known: Line?) -> MessageRow.Quote? {
-        guard let id = line.replyID else { return nil }
-        guard let target = known ?? store.message(id).map(Line.init) else { return .init(id: nil, name: "返信", text: "消えたメッセージ") }
-        return .init(id: id, name: store.people[target.authorID]?.name ?? "", text: target.summary)
+    /// 大きく開いた写真をめくったら、トークもその写真の所まで送っておく
+    private func follow(_ line: Line) {
+        if let frame = talk.spots.frames[line.id], frame.minY > 120, frame.maxY < height - 20 { return }
+        position.scrollTo(id: line.rowID, anchor: .center)
     }
 
     /// 離れた所にあるときは、そこまで読み込んでから動く
     private func jump(to id: String) {
         talk.jump = nil
         guard let message = store.message(id) else { return }
-        let depth = store.depth(of: message)
+        let depth = store.depth(of: message), row = Line(message).rowID
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         if depth > limit - 20 { load(depth + 40) }
         Task {
             if depth > limit - 20 { try? await Task.sleep(for: .milliseconds(150)) }
-            withAnimation { position.scrollTo(id: id, anchor: .center) }
+            withAnimation { position.scrollTo(id: row, anchor: .center) }
             try? await Task.sleep(for: .milliseconds(350))
-            withAnimation { talk.flash = id }
+            // キーボードが閉じて高さが変わったり、途中の行の高さが決まったりした分を合わせ直す
+            withAnimation(.snappy(duration: 0.25)) {
+                position.scrollTo(id: row, anchor: .center)
+                talk.flash = id
+            }
             try? await Task.sleep(for: .milliseconds(900))
             withAnimation { if talk.flash == id { talk.flash = nil } }
         }

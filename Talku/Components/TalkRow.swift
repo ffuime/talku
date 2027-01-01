@@ -1,0 +1,98 @@
+import SwiftUI
+
+/// トークの1行。まとめて送った写真は、1行に集める
+struct TalkRow: Identifiable, Equatable {
+    var lines: [Line]
+    /// 日付の区切り。同じ日の続きなら nil
+    var day: String?
+    var gap: CGFloat = 0
+    var isMine = false
+    /// 続けて送ったうちの、いちばん下
+    var isLast = true
+    var isRead = false
+    /// 吹き出しの横に出す時刻。続きの途中では出さない
+    var time: String?
+    /// 返信している相手のメッセージ
+    var quote: Quote?
+    /// 返信のつながりがあるもの
+    var trees: Set<String> = []
+    var unsendable: Set<String> = []
+
+    struct Quote: Equatable {
+        let id: String?
+        let name: String
+        let text: String
+    }
+
+    var id: String { lines[0].rowID }
+    var last: Line { lines[lines.count - 1] }
+
+    @MainActor static func make(_ lines: [Line], in room: String) -> [TalkRow] {
+        let store = Store.shared, calendar = Calendar.current
+        let known = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let replied = Set(lines.compactMap(\.replyID))
+        let partnerLast = lines.last { $0.authorID != store.myID }?.seq ?? 0
+        let partnerRead = store.partnerReads[room] ?? 0
+
+        var rows: [TalkRow] = [], places: [String: Int] = [:]
+        for line in lines {
+            // 送っているあいだに相手のメッセージがはさまっても、写真は1か所に集める
+            if let place = places[line.rowID] {
+                rows[place].lines.append(line)
+            } else {
+                places[line.rowID] = rows.count
+                rows.append(TalkRow(lines: [line]))
+            }
+        }
+
+        func isTogether(_ a: Line, _ b: Line) -> Bool {
+            a.authorID == b.authorID && a.isScheduled == b.isScheduled && (a.isScheduled || calendar.isDate(a.sentAt, inSameDayAs: b.sentAt))
+        }
+        func isRead(_ line: Line) -> Bool { line.authorID == store.myID && line.isSent && line.seq <= partnerRead }
+
+        for index in rows.indices {
+            let first = rows[index].lines[0], last = rows[index].last
+            let previous = index > 0 ? rows[index - 1].last : nil, next = index + 1 < rows.count ? rows[index + 1].lines[0] : nil
+            let isNewDay = !first.isScheduled && (previous.map { !calendar.isDate($0.sentAt, inSameDayAs: first.sentAt) } ?? true)
+            let isMine = last.authorID == store.myID, time = last.sentAt.timeLabel
+            rows[index].isMine = isMine
+            rows[index].day = isNewDay ? first.sentAt.dayLabel : nil
+            rows[index].gap = isNewDay || previous.map { isTogether($0, first) } == true ? 3 : 14
+            rows[index].isLast = next.map { !isTogether(last, $0) } ?? true
+            rows[index].isRead = isRead(last)
+            // 同じ時刻が続くあいだは、最後にだけ出す。既読の境目では、途中でも出す
+            let isHidden = !rows[index].isLast && next.map { $0.sentAt.timeLabel == time && (!$0.isSent || !isMine || isRead($0) == isRead(last)) } ?? false
+            rows[index].time = isHidden ? nil : time
+            rows[index].quote = rows[index].lines.first { $0.replyID != nil }.flatMap { line in
+                guard let id = line.replyID else { return nil }
+                guard let target = known[id] ?? store.message(id).map(Line.init) else { return Quote(id: nil, name: "返信", text: "消えたメッセージ") }
+                return Quote(id: id, name: store.people[target.authorID]?.name ?? "", text: target.summary)
+            }
+            rows[index].trees = Set(rows[index].lines.filter { $0.replyID != nil || replied.contains($0.id) }.map(\.id))
+            rows[index].unsendable = Set(rows[index].lines.filter { line in
+                isMine && Date().timeIntervalSince(line.sentAt) < 24 * 60 * 60 && line.seq > partnerLast && line.laterBy == nil
+                    && line.reactions.keys.allSatisfy { $0 == store.myID }
+            }.map(\.id))
+        }
+        return rows
+    }
+}
+
+/// 日付の区切りと、1行分の吹き出し
+struct TalkRowView: View {
+    let row: TalkRow
+    let talk: Talk
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let day = row.day {
+                Text(day)
+                    .font(.ui(.caption, .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 18)
+                    .padding(.bottom, 10)
+            }
+            MessageRow(row: row, talk: talk).padding(.top, row.gap)
+        }
+    }
+}

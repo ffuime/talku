@@ -10,17 +10,7 @@ struct MediaView: View {
     var body: some View {
         switch line.kind {
         case .image:
-            let size = fitted
-            Button { talk.open(line) } label: {
-                FileImage(key: line.data.key ?? "", maxPixel: 900)
-                    .scaledToFill()
-                    .frame(width: size.width, height: size.height)
-                    .background(Color.primary.opacity(0.09))
-                    .clipShape(.rect(cornerRadius: 18))
-                    .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("写真")
+            PhotoTile(line: line, spots: talk.spots, size: fitted) { talk.open(line) }
         case .sticker:
             StickerView(icon: line.data.icon, tint: line.data.tint, key: line.data.key).frame(width: 124, height: 124).accessibilityElement().accessibilityLabel("スタンプ")
         default:

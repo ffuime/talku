@@ -72,6 +72,9 @@ struct FilesSheet: View {
     @State private var lines: [Line] = []
     @State private var isShowingFiles = false
     @State private var preview: URL?
+    @State private var photo: Line?
+    @State private var spots = Spots(radius: 0, pixel: 400)
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         let shown = lines.filter { ($0.kind == .file) == isShowingFiles }
@@ -88,26 +91,34 @@ struct FilesSheet: View {
                         FileRow(line: line) { open(line) }
                     }
                 } else {
+                    ScrollViewReader { proxy in
                     ScrollView {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
                             ForEach(shown) { line in
-                                Button { open(line) } label: {
-                                    Color.primary.opacity(0.06)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .overlay { FileImage(key: line.data.key ?? "", maxPixel: 400).scaledToFill() }
-                                        .clipped()
-                                        .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("写真 \(line.sentAt.fullLabel)")
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        GeometryReader { geo in
+                                            PhotoTile(line: line, spots: spots, size: geo.size) { withoutAnimation { photo = line } }
+                                        }
+                                    }
                             }
                         }
+                    }
+                    .onChange(of: spots.hidden) { if let id = spots.hidden { proxy.scrollTo(id) } }
                     }
                 }
             }
             .overlay { if shown.isEmpty { ContentUnavailableView { Text("まだありません") } } }
         }
         .quickLookPreview($preview)
+        .fullScreenCover(item: $photo) { line in
+            PhotoViewer(room: talk.room, start: line, spots: spots) { _ in } closed: { photo = nil } reply: { line in
+                dismiss()
+                talk.reply(to: line)
+            }
+            .presentationBackground(.clear)
+        }
         .onAppear { lines = Store.shared.lines(in: talk.room) { $0.kind == .image || $0.kind == .file } }
     }
 
@@ -203,7 +214,7 @@ struct SearchSheet: View {
             }
         }
         .onAppear {
-            all = Store.shared.lines(in: talk.room) { $0.isSent }.map { ($0.summary.searchKey, $0) }
+            all = Store.shared.lines(in: talk.room) { !$0.isScheduled }.map { ($0.summary.searchKey, $0) }
             isFocused = true
         }
         .onChange(of: text) {
