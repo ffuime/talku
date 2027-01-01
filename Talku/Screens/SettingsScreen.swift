@@ -146,12 +146,14 @@ struct BarkScreen: View {
     @State private var isWorking = false
     @State private var message: String?
 
-    /// Barkでコピーした https://api.day.app/キー/… でも、キーだけでもよい
-    private var key: String? {
-        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "https://", with: "").split(separator: "/").map(String.init)
-        let found = parts.first == "api.day.app" ? parts.dropFirst().first : parts.first
-        guard let found, (10...64).contains(found.count), found.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
-        return found
+    private var key: String? { Self.key(from: text) }
+
+    /// Barkの「コピー」で入る curl の文でも、URLでも、キーだけでもよい。途中で折り返していてもよい
+    nonisolated static func key(from text: String) -> String? {
+        let text = text.filter { !$0.isWhitespace }
+        if let found = text.firstMatch(of: #/api\.day\.app/?([A-Za-z0-9]{10,64}?)(?=https?:|[^A-Za-z0-9]|$)/#) { return String(found.1) }
+        if let found = text.firstMatch(of: #/device_key"?[:=]"?([A-Za-z0-9]{10,64})/#) { return String(found.1) }
+        return text.wholeMatch(of: #/[A-Za-z0-9]{10,64}/#).map { String($0.output) }
     }
 
     var body: some View {
@@ -166,18 +168,21 @@ struct BarkScreen: View {
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                Button { work { try await store.setBark(key) } } label: {
+                Button {
+                    guard let key else { return message = "キーが見つかりません" }
+                    work("登録しました") { try await store.setBark(key) }
+                } label: {
                     HStack {
                         Text("登録して、試しに送る")
                         Spacer()
                         if isWorking { ProgressView() }
                     }
                 }
-                .disabled(key == nil || isWorking)
+                .disabled(text.isEmpty || isWorking)
             }
             if store.me?.notifies == true {
                 Section {
-                    Button(role: .destructive) { work { try await store.setBark(nil) } } label: { Text("登録を外す").foregroundStyle(.red) }
+                    Button(role: .destructive) { work("登録を外しました") { try await store.setBark(nil) } } label: { Text("登録を外す").foregroundStyle(.red) }
                         .disabled(isWorking)
                 }
             }
@@ -189,12 +194,13 @@ struct BarkScreen: View {
         .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
     }
 
-    private func work(_ action: @escaping () async throws -> Void) {
+    private func work(_ done: String, _ action: @escaping () async throws -> Void) {
         isWorking = true
         Task {
             do {
                 try await action()
                 text = ""
+                message = done
             } catch { message = error.localizedDescription }
             isWorking = false
         }

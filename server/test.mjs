@@ -6,9 +6,10 @@ import { randomUUID } from 'node:crypto'
 
 const server = process.argv[2] ?? 'http://127.0.0.1:8787'
 const pushed = []
-let barkWorks = true
+let barkWorks = true, barkDrops = 0
 const bark = createServer((q, s) => {
   let t = ''
+  if (barkDrops > 0) { barkDrops--; return q.socket.destroy() }
   q.on('data', d => t += d).on('end', () => { if (barkWorks) pushed.push(JSON.parse(t)); s.statusCode = barkWorks ? 200 : 400; s.end('{}') })
 }).listen(8799, '127.0.0.1')
 
@@ -52,6 +53,15 @@ assert.equal((await call('GET', `/a/${a.token.slice(0, 6)}/${'0'.repeat(64)}`)).
 // Bark
 barkWorks = false
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 422)
+// 直接はつながらなくても、別の道から届く
+barkWorks = true
+barkDrops = 1
+assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 200)
+assert.equal(barkDrops, 0)
+barkDrops = 3
+assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 422)
+assert.equal((await call('POST', '/bark', { token: b.token, body: { key: null } })).status, 200)
+assert.equal(barkDrops, 0)
 barkWorks = true
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'http://evil' } })).status, 400)
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 200)

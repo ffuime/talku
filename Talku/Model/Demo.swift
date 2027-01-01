@@ -12,6 +12,11 @@ import SwiftUI
         precondition(Store.inviteCode(from: "abcdef-234567") == "ABCDEF234567")
         precondition(Store.inviteCode(from: "abc") == nil)
 
+        for text in ["abcDEF123456", "abcDEF\n123456", "https://api.day.app abcDEF123456", "https://api.day.app/abcDEF123456/https://api.day.app/abcDEF123456/", " https://api.day.app/abcDEF123456/ ", "curl -X GET 'https://api.day.app/abcDEF123456/title/body?group=example&ttl=600'",
+                     #"curl -X "POST" "https://api.day.app/push" -d $'{"body": "a", "device_key": "abcDEF123456"}'"#] {
+            precondition(BarkScreen.key(from: text) == "abcDEF123456")
+        }
+        precondition(BarkScreen.key(from: "https://example.com/") == nil)
         let noon = Days.date("2027-01-01")!
         precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["1周年", "400日目", "500日目", "600日目"])
 

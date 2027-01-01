@@ -6,6 +6,8 @@ const LIMIT = {
   // R2を使わないあいだは Durable Object に置く。1つに1GB、無料枠の全体で5GBまでなので、その手前で止める
   file: 30_000_000, couple: { r2: 4_000_000_000, inside: 800_000_000 }, total: { r2: 9_000_000_000, inside: 4_000_000_000 },
 }
+// Cloudflareの大阪の拠点からはBarkにつながらない。データの置き場所は動かせないので、つながらなければ別の地域から送る
+const WAYS = [null, 'wnam', 'enam']
 const CHUNK = 1_500_000, DAY = 86_400_000, JST = 9 * 3_600_000
 const KINDS = { text: null, image: '写真を送信しました', file: 'ファイルを送信しました', voice: 'ボイスメッセージを送信しました', location: '場所を送信しました', sticker: 'スタンプを送信しました' }
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -665,22 +667,29 @@ export class Couple extends DurableObject {
     need(key === null || (isText(key, 64) && /^[A-Za-z0-9]{10,64}$/.test(key)))
     if (key) {
       const sent = await this.bark(key, { title: '通知の準備ができました', body: 'Talkuからの知らせは、ここに届きます', url: 'talku://home' })
-      if (!sent) throw new Refusal(422, 'bark_failed')
+      if (sent !== 'ok') throw new Refusal(422, sent === 'down' ? 'bark_down' : 'bark_failed')
     }
     this.sql.exec('UPDATE members SET bark = ?, rev = ? WHERE id = ?', key, this.nextRev(), me)
     this.broadcast()
     return {}
   }
 
+  /** 届けば ok、Barkに断られたら refused、どこからもつながらなければ down */
   async bark(key, content) {
-    try {
-      const r = await fetch(`${this.env.BARK}/push`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        // isArchive: トークの中身を、Barkの履歴に残さない
-        body: JSON.stringify({ device_key: key, isArchive: '0', ...content }), signal: AbortSignal.timeout(10_000),
-      })
-      return r.ok
-    } catch { return false }
+    // isArchive: トークの中身を、Barkの履歴に残さない
+    const body = JSON.stringify({ device_key: key, isArchive: '0', ...content })
+    // 前につながった道から試す
+    const last = this.ctx.storage.kv.get('way') ?? 0
+    for (const way of [last, ...WAYS.keys().filter(w => w !== last)]) {
+      const place = WAYS[way]
+      const r = await (place ? this.env.RELAY.get(this.env.RELAY.idFromName(place), { locationHint: place }).push(body) : push(this.env, body)).catch(() => null)
+      if (!r || r.status >= 500) { console.warn('bark', place ?? 'direct', r?.status ?? 'unreachable'); continue }
+      if (way !== last) this.ctx.storage.kv.put('way', way)
+      // キーは記録しない
+      if (r.status !== 200) console.warn('bark', r.status, r.text.replaceAll(key, '…').slice(0, 200))
+      return r.status === 200 ? 'ok' : 'refused'
+    }
+    return 'down'
   }
 
   async notify(me, pushes) {
@@ -743,6 +752,16 @@ export class Couple extends DurableObject {
     // 届く順が入れ替わらないように、1つずつ送る
     for (const job of jobs.slice(0, 45)) await job()
   }
+}
+
+async function push(env, body) {
+  const r = await fetch(`${env.BARK}/push`, { method: 'POST', headers: { 'Content-Type': 'application/json; charset=utf-8' }, body, signal: AbortSignal.timeout(4000) })
+  return { status: r.status, text: await r.text() }
+}
+
+/** 別の地域からBarkへ送るだけで、何も保存しない */
+export class Relay extends DurableObject {
+  push(body) { return push(this.env, body) }
 }
 
 function invitePage(code) {

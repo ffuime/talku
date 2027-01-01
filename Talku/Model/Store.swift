@@ -723,6 +723,7 @@ final class Store {
         case (401, _): throw Problem.notMember
         case (_, "no_invite"): throw Problem.other("この招待は使えません。新しい招待を送ってもらってください。")
         case (_, "bark_failed"): throw Problem.other("Barkに届けられませんでした。キーを確かめてください。")
+        case (_, "bark_down"): throw Problem.other("Barkにつながりませんでした。少し待ってから、もう一度試してください。")
         case (429, _): throw Problem.other("少し待ってから、もう一度試してください。")
         default: throw Problem.other("うまくいきませんでした(\(status))。")
         }

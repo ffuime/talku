@@ -140,7 +140,13 @@ final class TalkuUITests: XCTestCase {
 
         // 送ると下まで動くので、上へ戻ってから編集する
         app.swipeDown()
-        menu(text("2日目に行こう"))
+        let mine = text("2日目に行こう")
+        // 入力欄に隠れていたら、見える所まで少しずつ送る
+        for _ in 0..<5 where mine.frame.maxY > app.frame.height * 0.48 {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33)), withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        menu(mine)
         XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
         shot("52-menu-mine")
         app.buttons["編集"].firstMatch.tap()
