@@ -48,27 +48,38 @@ struct FacePicker: View {
     @Bindable var draft: ProfileDraft
 
     var body: some View {
-        PhotosPicker(selection: $draft.selection, matching: .images) {
-            ZStack {
-                if let image = draft.image {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else {
-                    QIcon(name: draft.icon, style: .fill, size: 68).foregroundStyle(draft.tint.color)
-                }
-                if draft.isLoading { ProgressView() }
+        // PhotosPicker の中身は別の場所で作られるので、見た目は先に組み立てて渡す
+        let label = FaceLabel(image: draft.image, icon: draft.icon, tint: draft.tint, isLoading: draft.isLoading)
+        PhotosPicker(selection: $draft.selection, matching: .images) { label }
+            .buttonStyle(.plain)
+            .accessibilityLabel("写真を選ぶ")
+    }
+}
+
+private struct FaceLabel: View {
+    let image: UIImage?
+    let icon: String
+    let tint: Tint
+    let isLoading: Bool
+
+    var body: some View {
+        ZStack {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                QIcon(name: icon, style: .fill, size: 68).foregroundStyle(tint.color)
             }
-            .frame(width: 120, height: 120)
-            .background(draft.tint.color.opacity(0.2))
-            .clipShape(.circle)
-            .overlay(alignment: .bottomTrailing) {
-                QIcon(name: "image", size: 19)
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.brandFill, in: .circle)
-            }
+            if isLoading { ProgressView() }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("写真を選ぶ")
+        .frame(width: 120, height: 120)
+        .background(tint.color.opacity(0.2))
+        .clipShape(.circle)
+        .overlay(alignment: .bottomTrailing) {
+            QIcon(name: "image", size: 19)
+                .foregroundStyle(.white)
+                .frame(width: 36, height: 36)
+                .background(Color.brandFill, in: .circle)
+        }
     }
 }
 

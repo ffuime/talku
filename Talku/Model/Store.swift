@@ -484,6 +484,7 @@ final class Store {
     }
 
     struct Empty: Codable {}
+    private struct Failure: Decodable { let error: String }
 
     private func call<Reply: Decodable>(_ method: String, _ path: String, body: some Encodable = Empty()) async throws -> Reply {
         var request = URLRequest(url: base.appending(path: path), timeoutInterval: 20)
@@ -502,7 +503,6 @@ final class Store {
         }
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         if status == 200 { return try JSONDecoder().decode(Reply.self, from: data) }
-        struct Failure: Decodable { let error: String }
         switch (status, (try? JSONDecoder().decode(Failure.self, from: data))?.error) {
         case (401, _): throw Problem.notMember
         case (_, "no_invite"): throw Problem.other("この招待は使えません。新しい招待を送ってもらってください。")
