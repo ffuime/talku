@@ -230,6 +230,7 @@ private struct RoomTalk: View {
     /// 離れた所にあるときは、そこまで読み込んでから動く
     private func jump(to id: String, _ proxy: ScrollViewProxy) {
         talk.jump = nil
+        talk.dock.isSettling = false
         guard let message = store.message(id) else { return }
         let depth = store.depth(of: message), row = Line(message).rowID
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

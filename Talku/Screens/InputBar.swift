@@ -39,7 +39,7 @@ struct InputBar: View {
         .onChange(of: isFocused) {
             if isFocused { talk.beginTyping() }
         }
-        .onChange(of: talk.focus) { isFocused = true }
+        .onChange(of: talk.focus) { beginTyping() }
         // シートを閉じたあとに、キーボードが戻ってきて隠さないようにする
         .onChange(of: talk.sheet?.id) { if talk.sheet != nil { isFocused = false } }
         .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images)
@@ -146,6 +146,15 @@ struct InputBar: View {
         }
     }
 
+    /// 入力欄へ移る。SwiftUIの指示だけでは効かないことがあるので、そのときは入力欄を直接選ぶ
+    private func beginTyping() {
+        isFocused = true
+        Task {
+            try? await Task.sleep(for: .milliseconds(60))
+            talk.dock.focusField()
+        }
+    }
+
     private func putAway() {
         if isFocused { isFocused = false }
         talk.hideStickers()
@@ -160,7 +169,7 @@ struct InputBar: View {
 
     private func toggleStickers() {
         if talk.isStamping {
-            isFocused = true
+            beginTyping()
         } else {
             talk.showStickers()
             isFocused = false
@@ -194,7 +203,7 @@ struct InputBar: View {
     private func sendLabel(_ icon: String) -> some View {
         // 紙飛行機は右上に重みがあるので、形の重心が丸の真ん中に来るようにずらす
         QIcon(name: icon, style: icon == "send" ? .fill : .outline, size: icon == "send" ? 23 : 21)
-            .offset(x: icon == "send" ? -1.7 : 0, y: icon == "send" ? 1.5 : 0)
+            .offset(x: icon == "send" ? -1.5 : 0, y: icon == "send" ? 1.6 : 0)
             .foregroundStyle(.white)
             .frame(width: 40, height: 40)
             .background(Color.brandFill, in: .circle)

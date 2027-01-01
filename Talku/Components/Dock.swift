@@ -21,6 +21,10 @@ final class Dock {
     var bar: CGFloat = Dock.base
 
     @ObservationIgnored weak var scroll: UIScrollView?
+    /// 開いた直後だけ true。画面の余白や行の高さが決まりきるまで、いちばん下に合わせ続ける
+    @ObservationIgnored var isSettling = true
+    /// 入力欄の後ろに敷いたもの。ここから入力欄を探す
+    @ObservationIgnored fileprivate weak var pad: UIView?
 
     var lift: CGFloat { max(keyboard, panel) }
 
@@ -61,6 +65,28 @@ final class Dock {
         let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
         let y = min(end, scroll.contentOffset.y + fall)
         if scroll.contentOffset.y < end || fall < 0 { scroll.contentOffset.y = y }
+    }
+
+    /// 入力欄を選んで、キーボードを出す
+    func focusField() {
+        func find(_ view: UIView) -> UIView? {
+            if view is UITextView || view is UITextField { return view }
+            for child in view.subviews { if let found = find(child) { return found } }
+            return nil
+        }
+        guard let screen = pad?.owner?.view, let field = find(screen), !field.isFirstResponder else { return }
+        field.becomeFirstResponder()
+    }
+
+    /// 動きを付けずに、いちばん下へ
+    fileprivate func settle() {
+        guard isSettling, let scroll else { return }
+        if scroll.isTracking || scroll.isDragging {
+            isSettling = false
+            return
+        }
+        let inset = scroll.adjustedContentInset, end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+        if abs(scroll.contentOffset.y - end) > 0.5 { scroll.contentOffset.y = end }
     }
 
     // MARK: スタンプの画面
@@ -221,6 +247,7 @@ struct BarDrag: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            if window != nil { dock.pad = self }
             if window == nil { detach() } else if let screen = owner?.view, panGestureRecognizer.view !== screen { screen.addGestureRecognizer(panGestureRecognizer) }
         }
 
@@ -269,6 +296,9 @@ struct ScrollFinder: UIViewRepresentable {
 
     final class Finder: UIView {
         private let dock: Dock
+        private var size: NSKeyValueObservation?
+        private var clock: CADisplayLink?
+        private var until: CFTimeInterval = 0
 
         init(dock: Dock) {
             self.dock = dock
@@ -282,7 +312,26 @@ struct ScrollFinder: UIViewRepresentable {
             super.didMoveToWindow()
             var parent = superview
             while let view = parent, !(view is UIScrollView) { parent = view.superview }
-            if let scroll = parent as? UIScrollView { dock.scroll = scroll }
+            guard let scroll = parent as? UIScrollView, window != nil else { return stop() }
+            dock.scroll = scroll
+            guard dock.isSettling, clock == nil else { return }
+            size = scroll.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.dock.settle() } }
+            until = CACurrentMediaTime() + 1.2
+            let clock = CADisplayLink(target: self, selector: #selector(tick))
+            clock.add(to: .main, forMode: .common)
+            self.clock = clock
+        }
+
+        @objc private func tick() {
+            dock.settle()
+            if CACurrentMediaTime() > until { dock.isSettling = false }
+            if !dock.isSettling { stop() }
+        }
+
+        private func stop() {
+            clock?.invalidate()
+            clock = nil
+            size = nil
         }
     }
 }
