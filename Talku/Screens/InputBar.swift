@@ -44,13 +44,27 @@ struct InputBar: View {
         }
         .animation(.snappy(duration: 0.22), value: isEmpty)
         .animation(.snappy(duration: 0.22), value: isFocused)
-        .onChange(of: isFocused) { if isFocused { withAnimation(.snappy(duration: 0.22)) { talk.isStamping = false } } }
+        .onChange(of: isFocused) {
+            // ふつうはキーボードが出るときに入れ替える。外付けのキーボードだと出ないので、ここで閉じる
+            guard isFocused, talk.isStamping else { return }
+            Task {
+                try? await Task.sleep(for: .milliseconds(500))
+                if isFocused, talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } }
+            }
+        }
         .onChange(of: talk.focus) { isFocused = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
             guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
             // キーボードの高さには、下の余白も入っている
             let bottom = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0
-            if frame.height > 200 { keyboardHeight = frame.height - bottom }
+            guard frame.height > 200 else { return }
+            let height = frame.height - bottom
+            if abs(keyboardHeight - height) > 1 { keyboardHeight = height }
+            // キーボードと同じ速さで引っ込めると、入力欄の高さが動かない
+            if talk.isStamping {
+                let seconds = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
+                withAnimation(.easeOut(duration: seconds)) { talk.isStamping = false }
+            }
         }
         .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .images)
         .onChange(of: photos) {
@@ -170,6 +184,7 @@ struct InputBar: View {
             }
             .menuOrder(.fixed)
             .buttonStyle(.plain)
+            .tint(Color.primary)
             .accessibilityLabel("送信")
         }
     }

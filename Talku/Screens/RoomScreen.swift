@@ -29,6 +29,9 @@ private struct RoomTalk: View {
     @Query private var latest: [Message]
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var isAway = false
+    /// いちばん下より、さらに下まで行っている
+    @State private var isOver = false
+    @State private var isMoving = false
     @State private var isEditing = false
     @State private var isDeleting = false
     @State private var isHiding = false
@@ -78,6 +81,17 @@ private struct RoomTalk: View {
             geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height > geo.contentInsets.top + 160
         } action: { _, value in
             withAnimation { isAway = value }
+        }
+        .onScrollGeometryChange(for: Bool.self) { geo in
+            geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height < geo.contentInsets.top - 24
+        } action: { _, value in
+            isOver = value
+        }
+        .onScrollPhaseChange { _, phase in isMoving = phase != .idle }
+        .task(id: isOver && !isMoving) {
+            // キーボードなどの高さが変わったあとに、空白が残ることがある
+            guard isOver, !isMoving, (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
+            withAnimation(.snappy(duration: 0.25)) { position.scrollTo(edge: .bottom) }
         }
         .onChange(of: newest?.id) {
             // 上のほうを読んでいるときは動かさない。自分が送ったときは下まで行く

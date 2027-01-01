@@ -76,7 +76,7 @@ jobs:
         working-directory: server
         run: |
           nohup npx --yes wrangler@4 dev --port 8787 --var BARK:http://127.0.0.1:8799 > ../shots/server.log 2>&1 &
-          curl -s --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8787/
+          curl -s --retry 150 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8787/
           node unit.mjs
           node test.mjs http://127.0.0.1:8787
           # テストを動かすアプリからも、手元のサーバーにつなげるようにする

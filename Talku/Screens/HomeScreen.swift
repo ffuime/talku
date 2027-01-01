@@ -96,7 +96,7 @@ struct HomeScreen: View {
     private var notes: some View {
         HStack(alignment: .bottom, spacing: 8) {
             Button { isWritingNote = true } label: {
-                NoteColumn(person: store.me, placeholder: "いまどんな感じ？", name: store.me?.name ?? "")
+                NoteColumn(person: store.me, placeholder: "いまどう？", name: store.me?.name ?? "")
                     .frame(maxWidth: .infinity)
                     .contentShape(.rect)
             }

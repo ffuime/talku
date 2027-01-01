@@ -225,7 +225,7 @@ private struct DateEditor: View {
         NavigationStack {
             Form {
                 if isStart {
-                    DatePicker("付き合った日", selection: $day, displayedComponents: .date).datePickerStyle(.graphical).labelsHidden()
+                    DatePicker("付き合った日", selection: $day, displayedComponents: .date).datePickerStyle(.graphical).labelsHidden().listRowBackground(Color.clear)
                 } else {
                     Section {
                         HStack(spacing: 14) {

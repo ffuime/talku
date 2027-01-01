@@ -170,7 +170,7 @@ struct NoteComposer: View {
     }
 
     private var bubble: some View {
-        TextField("いまどんな感じ？", text: $text, axis: .vertical)
+        TextField("いまどう？", text: $text, axis: .vertical)
             .font(.ui(size: 14.5))
             .multilineTextAlignment(.center)
             .lineLimit(1...5)

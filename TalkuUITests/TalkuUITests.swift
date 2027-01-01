@@ -162,7 +162,7 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["送信予約"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["内容を隠して送信"].exists)
         shot("58-ways")
-        app.buttons["送信予約"].firstMatch.tap()
+        app.buttons["送信予約"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)).tap()
         XCTAssertTrue(app.buttons["予約"].waitForExistence(timeout: 5))
         shot("59-schedule")
         app.buttons["予約"].firstMatch.tap()
