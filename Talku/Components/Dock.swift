@@ -36,14 +36,20 @@ final class Dock {
 
     // MARK: キーボード
 
-    fileprivate func setKeyboard(_ height: CGFloat, _ motion: Animation?) {
+    fileprivate func setKeyboard(_ height: CGFloat, _ spring: CASpringAnimation?) {
         guard abs(height - keyboard) > 0.25 else { return }
-        if let motion {
+        if let spring {
             if height > 200, abs(panelHeight - height) > 1 {
                 if panel == 0 { panelHeight = height }
                 UserDefaults.standard.set(Double(height), forKey: Self.heightKey)
             }
-            withAnimation(motion) { keyboard = height }
+            let old = keyboard, rise = max(height, panel) - lift
+            if !Ride.along(spring, rise: rise, in: pad?.owner?.view, scroll: scroll, move: { withoutAnimation { keyboard = height } }) {
+                withoutAnimation { keyboard = old }
+                // iOSの動きは、これより重くはならない
+                let damping = min(spring.damping, 2 * sqrt(spring.mass * spring.stiffness))
+                withAnimation(.interpolatingSpring(mass: spring.mass, stiffness: spring.stiffness, damping: damping)) { keyboard = height }
+            }
             guard height > 0, panel > 0 else { return }
             // スタンプの画面は、キーボードの後ろに隠れてから片付ける
             Task {
@@ -123,6 +129,63 @@ final class Dock {
     fileprivate func settlePanel() { withAnimation(Self.motion) { panel = panelHeight } }
 }
 
+/// キーボードと同じ動きで、吹き出しと入力欄を運ぶ。
+/// SwiftUIの動きは1コマずつアプリが計算するので、忙しいとキーボードに置いていかれる。
+/// 先に最後の位置へ移しておき、「元の位置からの戻り」をキーボードと同時にiOSの描画側へ渡すと、アプリが止まっていても一緒に動く
+@MainActor private enum Ride {
+    /// 運べなかったら false
+    static func along(_ spring: CASpringAnimation, rise: CGFloat, in screen: UIView?, scroll: UIScrollView?, move: () -> Void) -> Bool {
+        guard abs(rise) > 0.5 else {
+            move()
+            return true
+        }
+        guard let screen, screen.window != nil else { return false }
+        var before: [ObjectIdentifier: CGRect] = [:]
+        func note(_ layer: CALayer) {
+            guard layer !== scroll?.layer else { return }
+            before[ObjectIdentifier(layer)] = layer.frame
+            for child in layer.sublayers ?? [] { note(child) }
+        }
+        note(screen.layer)
+        UIView.performWithoutAnimation {
+            move()
+            screen.setNeedsLayout()
+            screen.layoutIfNeeded()
+        }
+        var moved: [CALayer] = []
+        func find(_ layer: CALayer) {
+            guard layer !== scroll?.layer, let old = before[ObjectIdentifier(layer)] else { return }
+            let new = layer.frame
+            if abs(new.minY - old.minY + rise) < 1 || abs(new.maxY - old.maxY + rise) < 1 {
+                moved.append(layer)
+                return
+            }
+            for child in layer.sublayers ?? [] { find(child) }
+        }
+        find(screen.layer)
+        guard !moved.isEmpty else { return false }
+        for layer in moved { layer.add(back(spring, "position.y", from: rise), forKey: nil) }
+        // 吹き出しは、窓の位置はそのままで、中身だけを動かす
+        scroll?.layer.add(back(spring, "bounds.origin.y", from: -rise), forKey: nil)
+        return true
+    }
+
+    private static func back(_ spring: CASpringAnimation, _ path: String, from: CGFloat) -> CASpringAnimation {
+        let motion = CASpringAnimation(keyPath: path)
+        motion.mass = spring.mass
+        motion.stiffness = spring.stiffness
+        motion.damping = spring.damping
+        motion.initialVelocity = spring.initialVelocity
+        motion.duration = spring.duration
+        motion.timingFunction = spring.timingFunction
+        motion.fillMode = .backwards
+        motion.isAdditive = true
+        motion.fromValue = from
+        motion.toValue = 0
+        return motion
+    }
+}
+
 /// 持ち上げる。動くあいだ、中身は描き直さない
 struct Lift: ViewModifier {
     let dock: Dock
@@ -179,18 +242,20 @@ struct KeyboardProbe: UIViewRepresentable {
             var height = max(0, mark.bounds.height - window.safeAreaInsets.bottom)
             // 上に開いたシートで打っているときは動かさない
             if height > 0, !isTypingHere { height = 0 }
-            dock.setKeyboard(height, motion(height))
+            dock.setKeyboard(height, spring(height))
         }
 
         /// キーボードに付いている動きを、そのまま写す。指で動かしているあいだは nil
-        private func motion(_ height: CGFloat) -> Animation? {
+        private func spring(_ height: CGFloat) -> CASpringAnimation? {
             let found = (mark.layer.animationKeys() ?? []).compactMap { mark.layer.animation(forKey: $0) }
-            if let spring = found.compactMap({ $0 as? CASpringAnimation }).last, spring.mass > 0, spring.stiffness > 0 {
-                // iOSの動きは、これより重くはならない
-                return .interpolatingSpring(mass: spring.mass, stiffness: spring.stiffness, damping: min(spring.damping, 2 * sqrt(spring.mass * spring.stiffness)))
-            }
-            if UIView.inheritedAnimationDuration > 0 || abs(height - dock.keyboard) > 120 { return Dock.motion }
-            return nil
+            if let spring = found.compactMap({ $0 as? CASpringAnimation }).last, spring.mass > 0, spring.stiffness > 0 { return spring }
+            guard UIView.inheritedAnimationDuration > 0 || abs(height - dock.keyboard) > 120 else { return nil }
+            let spring = CASpringAnimation()
+            spring.mass = 3
+            spring.stiffness = 1000
+            spring.damping = 109.5
+            spring.duration = spring.settlingDuration
+            return spring
         }
 
         private var isTypingHere: Bool {
