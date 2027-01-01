@@ -314,8 +314,7 @@ private struct StickerDock: View {
             StickerPanel(talk: talk)
                 .frame(height: dock.panelHeight)
                 .background(Color.page.ignoresSafeArea())
-                // 下の余白の分も、画面の外へ出しておく
-                .offset(y: (1 - dock.panel / max(1, dock.panelHeight)) * (dock.panelHeight + 60))
+                .modifier(PanelShift(dock: dock))
         }
     }
 }

@@ -220,6 +220,8 @@ final class TalkuUITests: XCTestCase {
 
     /// 返信、編集、リアクション、スタンプ、送信予約、検索
     func testTalk() {
+        // 1つ失敗しても、残りの画面を撮る
+        continueAfterFailure = true
         launch()
         XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
         row("旅行の計画").tap()
@@ -234,6 +236,7 @@ final class TalkuUITests: XCTestCase {
         reveal(wish)
         drag(wish, from: 0.9, to: -0.2)
         XCTAssertTrue(app.buttons["返信をやめる"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         field.typeText("ok")
         shot("54-replying")
         app.buttons["送信"].firstMatch.tap()
@@ -259,6 +262,7 @@ final class TalkuUITests: XCTestCase {
         app.buttons["スタンプ"].firstMatch.tap()
         XCTAssertTrue(app.buttons["スタンプを追加"].waitForExistence(timeout: 5))
         shot("56-stickers")
+        XCTAssertTrue(app.buttons["ハート"].firstMatch.isHittable)
         let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
         shot("56-stickers-scrolled")

@@ -39,7 +39,6 @@ struct InputBar: View {
         .onChange(of: isFocused) {
             if isFocused { talk.beginTyping() }
         }
-        .onChange(of: talk.focus) { beginTyping() }
         // シートを閉じたあとに、キーボードが戻ってきて隠さないようにする
         .onChange(of: talk.sheet?.id) { if talk.sheet != nil { isFocused = false } }
         .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images)
@@ -146,15 +145,6 @@ struct InputBar: View {
         }
     }
 
-    /// 入力欄へ移る。SwiftUIの指示だけでは効かないことがあるので、そのときは入力欄を直接選ぶ
-    private func beginTyping() {
-        isFocused = true
-        Task {
-            try? await Task.sleep(for: .milliseconds(60))
-            talk.dock.focusField()
-        }
-    }
-
     private func putAway() {
         if isFocused { isFocused = false }
         talk.hideStickers()
@@ -169,7 +159,8 @@ struct InputBar: View {
 
     private func toggleStickers() {
         if talk.isStamping {
-            beginTyping()
+            isFocused = true
+            talk.dock.type()
         } else {
             talk.showStickers()
             isFocused = false

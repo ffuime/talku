@@ -25,6 +25,7 @@ final class Dock {
     @ObservationIgnored var isSettling = true
     /// 入力欄の後ろに敷いたもの。ここから入力欄を探す
     @ObservationIgnored fileprivate weak var pad: UIView?
+    @ObservationIgnored private var typing: Task<Void, Never>?
 
     var lift: CGFloat { max(keyboard, panel) }
 
@@ -67,15 +68,25 @@ final class Dock {
         if scroll.contentOffset.y < end || fall < 0 { scroll.contentOffset.y = y }
     }
 
-    /// 入力欄を選んで、キーボードを出す
-    func focusField() {
+    /// 入力欄を選んで、キーボードを出す。メニューや写真を閉じている途中だと選べないので、選べるまで少し待つ
+    func type() {
+        typing?.cancel()
+        typing = Task {
+            for wait in [30, 60, 120, 200, 300, 400] {
+                try? await Task.sleep(for: .milliseconds(wait))
+                if Task.isCancelled || focusField() { return }
+            }
+        }
+    }
+
+    private func focusField() -> Bool {
         func find(_ view: UIView) -> UIView? {
             if view is UITextView || view is UITextField { return view }
             for child in view.subviews { if let found = find(child) { return found } }
             return nil
         }
-        guard let screen = pad?.owner?.view, let field = find(screen), !field.isFirstResponder else { return }
-        field.becomeFirstResponder()
+        guard let screen = pad?.owner?.view, let field = find(screen) else { return false }
+        return field.isFirstResponder || field.becomeFirstResponder()
     }
 
     /// 動きを付けずに、いちばん下へ
@@ -92,10 +103,14 @@ final class Dock {
     // MARK: スタンプの画面
 
     func openPanel() {
-        showsPanel = true
+        typing?.cancel()
         // 先に後ろへ出しておくと、キーボードが引っ込むだけで見えてくる
-        if keyboard > 1 { return withoutAnimation { panel = panelHeight } }
-        Task { withAnimation(Self.motion) { panel = panelHeight } }
+        let isBehind = keyboard > 1
+        withoutAnimation {
+            showsPanel = true
+            if isBehind { panel = panelHeight }
+        }
+        if !isBehind { Task { withAnimation(Self.motion) { panel = panelHeight } } }
     }
 
     func closePanel() {
@@ -116,6 +131,16 @@ struct Lift: ViewModifier {
 
     func body(content: Content) -> some View {
         content.offset(y: -dock.lift - (addsBar ? max(0, dock.bar - Dock.base) : 0))
+    }
+}
+
+/// スタンプの画面を、見えている高さの分だけ出す
+struct PanelShift: ViewModifier {
+    let dock: Dock
+
+    func body(content: Content) -> some View {
+        // 下の余白の分も、画面の外へ出しておく
+        content.offset(y: (1 - dock.panel / max(1, dock.panelHeight)) * (dock.panelHeight + 60))
     }
 }
 
@@ -210,25 +235,6 @@ extension UIResponder {
     }
 
     @objc private func tellFirst() { UIResponder.found = self }
-}
-
-/// 起動してから最初のキーボードは、読み込みで一瞬固まり、吹き出しが遅れて付いてくる。起動のときに先に読み込んでおく
-@MainActor enum KeyboardWarmer {
-    private static var isDone = false
-
-    static func warm() {
-        guard !isDone, let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        isDone = true
-        guard UIResponder.first as? UITextInput == nil else { return }
-        let field = UITextField(frame: .zero)
-        field.isAccessibilityElement = false
-        window.addSubview(field)
-        UIView.performWithoutAnimation {
-            field.becomeFirstResponder()
-            field.resignFirstResponder()
-        }
-        field.removeFromSuperview()
-    }
 }
 
 // MARK: 指で引き下げる

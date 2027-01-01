@@ -49,8 +49,6 @@ final class Talk {
     /// 入力欄を持ち上げているもの
     let dock = Dock()
     private(set) var isStamping = false
-    /// 増えるたびに、入力欄へ移る
-    private(set) var focus = 0
     @ObservationIgnored private var draft = ""
     private var store: Store { Store.shared }
 
@@ -97,14 +95,15 @@ final class Talk {
     func reply(to line: Line) {
         if mode?.isEditing == true { text = draft }
         set(.reply(line))
-        focus += 1
+        // SwiftUIの合図は、指の動きの中から出すと届かないことがあるので、入力欄を直接選ぶ
+        dock.type()
     }
 
     func edit(_ line: Line) {
         if mode?.isEditing != true { draft = text }
         set(.edit(line))
         text = line.text
-        focus += 1
+        dock.type()
     }
 
     func cancelMode() {
