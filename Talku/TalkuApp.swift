@@ -1,0 +1,122 @@
+import SwiftData
+import SwiftUI
+
+@main
+struct TalkuApp: App {
+    private let container: ModelContainer
+
+    init() {
+        #if DEBUG
+        if Demo.isOn {
+            container = Demo.container()
+            return
+        }
+        #endif
+        container = Self.open()
+        Store.shared.start(container.mainContext, file: Store.defaultFile)
+    }
+
+    /// 開けなければ作り直す。中身はサーバーから全部戻る
+    private static func open() -> ModelContainer {
+        if let container = try? ModelContainer(for: Room.self, Message.self) { return container }
+        let url = ModelConfiguration().url
+        for end in ["", "-shm", "-wal"] { try? FileManager.default.removeItem(at: URL(filePath: url.path() + end)) }
+        try? FileManager.default.removeItem(at: Store.defaultFile)
+        do {
+            return try ModelContainer(for: Room.self, Message.self)
+        } catch {
+            fatalError("データを開けませんでした: \(error)")
+        }
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                // ツールバーのアイコンは黒(ダークでは白)。中身は内側でブランドカラーに戻す
+                .tint(Color.primary)
+                .environment(\.locale, Locale(identifier: "ja_JP"))
+        }
+        .modelContainer(container)
+    }
+}
+
+struct RootView: View {
+    private let store = Store.shared
+    @Environment(\.scenePhase) private var phase
+    @State private var path: [String] = []
+    @State private var invited = ""
+
+    var body: some View {
+        Group {
+            if store.isOn {
+                NavigationStack(path: $path) {
+                    HomeScreen { room in Task { await open(room) } }
+                        .navigationDestination(for: String.self) { RoomDestination(id: $0) }
+                }
+            } else {
+                StartScreen(code: $invited)
+            }
+        }
+        .alert(store.notice ?? "", isPresented: Binding { store.notice != nil } set: { if !$0 { store.notice = nil } }) {
+            Button("OK") {}
+        }
+        .onOpenURL(perform: openURL)
+        .onChange(of: phase, initial: true) {
+            switch phase {
+            case .active: store.connect()
+            case .background: leave()
+            default: break
+            }
+        }
+        .onChange(of: store.isOn) { if !store.isOn { path = [] } }
+    }
+
+    private func open(_ room: Room) async {
+        guard path.last != room.id, await Guard.shared.open(room) else { return }
+        path = [room.id]
+    }
+
+    private func openURL(_ url: URL) {
+        guard url.scheme == "talku" else { return }
+        switch url.host() {
+        case "join":
+            guard let code = Store.inviteCode(from: url.path()) else { return }
+            if store.isOn { store.notice = "もう紐付いています。" } else { invited = code }
+        case "room":
+            let id = url.lastPathComponent
+            Task {
+                if store.room(id) == nil { await store.sync() }
+                if let room = store.room(id) { await open(room) }
+            }
+        default: path = []
+        }
+    }
+
+    private func leave() {
+        store.disconnect()
+        if let id = path.last, store.room(id)?.isLocked == true { path = [] }
+        Guard.shared.closeAll()
+        // 送りかけのものを、止められる前に送り切る
+        let task = UIApplication.shared.beginBackgroundTask()
+        Task {
+            await store.sync()
+            UIApplication.shared.endBackgroundTask(task)
+        }
+    }
+}
+
+/// IDからルームを探して出す。相手が消したら一覧に戻る
+private struct RoomDestination: View {
+    @Environment(\.dismiss) private var dismiss
+    @Query private var rooms: [Room]
+
+    init(id: String) { _rooms = Query(filter: #Predicate<Room> { $0.id == id }) }
+
+    var body: some View {
+        if let room = rooms.first {
+            RoomScreen(room: room)
+        } else {
+            Color.clear.onAppear { dismiss() }
+        }
+    }
+}

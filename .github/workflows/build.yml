@@ -1,0 +1,100 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    name: IPA (署名なし)
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: ビルド
+        run: |
+          xcodebuild build -project Talku.xcodeproj -scheme Talku -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO -quiet
+      - name: IPAにまとめる
+        run: |
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/Talku.app Payload/
+          zip -qry Talku.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Talku-ipa
+          path: Talku.ipa
+          if-no-files-found: error
+
+  # 同時に動かせるmacOSは5台まで。IPAと合わせてちょうど収まるように分ける
+  screens:
+    name: 操作の確認 (iOS ${{ matrix.ios }}-${{ matrix.part }})
+    runs-on: ${{ matrix.ios == 27 && 'xcode-27' || 'macos-26' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        ios: [26, 27]
+        part: [a, b]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
+      TESTS: ${{ matrix.part == 'a' && 'testHome testRoom' || 'testNoteAndStatus testPair' }}
+      TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
+    steps:
+      - uses: actions/checkout@v7
+      - name: シミュレータを起動し始める
+        run: |
+          mkdir shots
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          found = [(r, d["udid"]) for r, ds in json.load(sys.stdin)["devices"].items()
+                   if "iOS-${{ matrix.ios }}" in r for d in ds if d["name"] == "iPhone 17"]
+          print(max(found)[1])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"
+      - name: ビルド
+        run: |
+          xcodebuild build-for-testing -project Talku.xcodeproj -scheme Talku \
+            -destination "id=$UDID" -derivedDataPath build -quiet
+      - name: 起動を待つ
+        run: |
+          xcrun simctl bootstatus "$UDID"
+          xcrun simctl addmedia "$UDID" Talku/Assets.xcassets/AppIcon.appiconset/light.png
+      - name: サーバーを手元で動かす
+        if: matrix.part == 'b'
+        working-directory: server
+        run: |
+          nohup npx --yes wrangler@4 dev --port 8787 --var BARK:http://127.0.0.1:8799 > ../shots/server.log 2>&1 &
+          curl -s --retry 30 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:8787/
+          node test.mjs http://127.0.0.1:8787
+          # テストを動かすアプリからも、手元のサーバーにつなげるようにする
+          RUNNER=$(ls -d ../build/Build/Products/Debug-iphonesimulator/*-Runner.app)
+          plutil -replace NSAppTransportSecurity -json '{"NSAllowsLocalNetworking":true}' "$RUNNER/Info.plist"
+          codesign --force --sign - "$RUNNER"
+      - name: 操作を通す
+        run: |
+          set -o pipefail
+          # 画面の動き(切り替わり方)をあとから見られるように録画しておく
+          xcrun simctl io "$UDID" recordVideo --codec h264 --force shots/movie.mp4 >/dev/null 2>&1 &
+          MOVIE=$!
+          trap 'kill -INT $MOVIE; wait $MOVIE || true' EXIT
+          xcodebuild test-without-building -project Talku.xcodeproj -scheme Talku \
+            -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
+            $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
+            | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-ios${{ matrix.ios }}-${{ matrix.part }}
+          path: shots

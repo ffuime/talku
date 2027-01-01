@@ -1,0 +1,16 @@
+{
+  "name": "talku",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "talku.ffui.me", "custom_domain": true }],
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  "vars": { "BARK": "https://api.day.app", "HOME": "https://talku.ffui.me" },
+  "durable_objects": { "bindings": [{ "name": "COUPLE", "class_name": "Couple" }, { "name": "REGISTRY", "class_name": "Registry" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Couple", "Registry"] }],
+  "ratelimits": [
+    { "name": "ENTER", "namespace_id": "72001", "simple": { "limit": 10, "period": 60 } },
+    { "name": "USE", "namespace_id": "72002", "simple": { "limit": 600, "period": 60 } }
+  ]
+}

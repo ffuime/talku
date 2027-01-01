@@ -1,0 +1,233 @@
+import SwiftData
+import SwiftUI
+
+struct SettingsScreen: View {
+    private let store = Store.shared
+    @Environment(\.dismiss) private var dismiss
+    @Query(filter: #Predicate<Room> { $0.isHidden }) private var hidden: [Room]
+    @State private var isInviting = false
+    @State private var isRenewing = false
+    @State private var isCancelling = false
+    @State private var message: String?
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("アカウント") {
+                    NavigationLink { ProfileScreen() } label: {
+                        HStack(spacing: 12) {
+                            Face(person: store.me, size: 44)
+                            Text(store.me?.name ?? "").font(.headline)
+                        }
+                    }
+                }
+
+                Section("相手") {
+                    if let partner = store.partner {
+                        HStack(spacing: 12) {
+                            Face(person: partner, size: 44)
+                            Text(partner.name).font(.headline)
+                        }
+                        Button { isRenewing = true } label: { RowLabel(title: "招待し直す", icon: "refresh") }
+                    } else {
+                        Button { isInviting = true } label: { RowLabel(title: "招待する", icon: "user-plus") }
+                        Button(role: .destructive) { isCancelling = true } label: { Text("招待をやめる").foregroundStyle(.red) }
+                    }
+                }
+
+                Section("通知") {
+                    NavigationLink { BarkScreen() } label: {
+                        LabeledContent { Text(store.me?.notifies == true ? "登録済み" : "未登録") } label: { RowLabel(title: "Bark", icon: "bell") }
+                    }
+                    NavigationLink { ScreenTimeScreen() } label: { RowLabel(title: "スクリーンタイム", icon: "hourglass") }
+                }
+
+                Section("トークルーム") {
+                    NavigationLink { HiddenRoomsScreen() } label: {
+                        LabeledContent { Text("\(hidden.count)") } label: { RowLabel(title: "非表示のルーム", icon: "eye-off") }
+                    }
+                }
+
+                Section("このアプリ") {
+                    LabeledContent("バージョン", value: Self.version)
+                    if let url = URL(string: "https://ffui.me/qicons/") {
+                        Link(destination: url) { LabeledContent("アイコン") { Text(verbatim: "Qicons") } }.foregroundStyle(Color.primary)
+                    }
+                    if let problem = store.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+                }
+            }
+            .tint(Color.brand)
+            .navigationTitle("設定")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { CloseButton { dismiss() } }
+        }
+        .tint(Color.primary)
+        .sheet(isPresented: $isInviting) { InviteSheet() }
+        .alert("相手を招待し直しますか？", isPresented: $isRenewing) {
+            Button("招待する") { isInviting = true }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("相手が機種変更などで入れなくなったときに使います。新しい招待で入ると、前のiPhoneでは使えなくなります。")
+        }
+        .alert("招待をやめますか？", isPresented: $isCancelling) {
+            Button("やめる", role: .destructive) {
+                Task {
+                    do {
+                        try await store.cancelInvite()
+                        dismiss()
+                    } catch { message = error.localizedDescription }
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("今あるトークは消え、元に戻せません。")
+        }
+        .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
+    }
+
+    private static var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    }
+}
+
+struct ProfileScreen: View {
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = ProfileDraft(Store.shared.me)
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 6) {
+                    FacePicker(draft: draft)
+                    if draft.image != nil { TextButton("写真を外す") { draft.removePhoto() } }
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .listRowBackground(Color.clear)
+            Section("名前") { TextField("名前", text: $draft.name) }
+            if draft.image == nil {
+                Section("アイコン") { IconGrid(icons: IconCatalog.avatar, style: .fill, tint: draft.tint, selection: $draft.icon) }
+                Section("カラー") { TintGrid(selection: $draft.tint) }
+            }
+        }
+        .tint(Color.brand)
+        .navigationTitle("アカウント")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                ConfirmButton(title: "保存") {
+                    Store.shared.setProfile(draft.profile)
+                    dismiss()
+                }
+                .disabled(draft.cleanName.isEmpty || draft.isLoading)
+            }
+        }
+    }
+}
+
+/// 通知を届けるBarkの登録
+struct BarkScreen: View {
+    private let store = Store.shared
+    @State private var text = ""
+    @State private var isWorking = false
+    @State private var message: String?
+
+    /// Barkでコピーした https://api.day.app/キー/… でも、キーだけでもよい
+    private var key: String? {
+        let parts = text.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "https://", with: "").split(separator: "/").map(String.init)
+        let found = parts.first == "api.day.app" ? parts.dropFirst().first : parts.first
+        guard let found, (10...64).contains(found.count), found.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return found
+    }
+
+    var body: some View {
+        Form {
+            if let url = URL(string: "https://apps.apple.com/app/id1403753865") {
+                Section {
+                    Link(destination: url) { RowLabel(title: "Barkを入れる", icon: "external-link") }
+                }
+            }
+            Section("Barkのキー") {
+                TextField("https://api.day.app/…", text: $text)
+                    .keyboardType(.URL)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button { work { try await store.setBark(key) } } label: {
+                    HStack {
+                        Text("登録して、試しに送る")
+                        Spacer()
+                        if isWorking { ProgressView() }
+                    }
+                }
+                .disabled(key == nil || isWorking)
+            }
+            if store.me?.notifies == true {
+                Section {
+                    Button(role: .destructive) { work { try await store.setBark(nil) } } label: { Text("登録を外す").foregroundStyle(.red) }
+                        .disabled(isWorking)
+                }
+            }
+        }
+        .tint(Color.brand)
+        .navigationTitle("Bark")
+        .navigationBarTitleDisplayMode(.inline)
+        .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
+    }
+
+    private func work(_ action: @escaping () async throws -> Void) {
+        isWorking = true
+        Task {
+            do {
+                try await action()
+                text = ""
+            } catch { message = error.localizedDescription }
+            isWorking = false
+        }
+    }
+}
+
+/// 休止時間や使用時間の制限で止まらないようにする手順
+struct ScreenTimeScreen: View {
+    private let steps = ["「設定」を開く", "「スクリーンタイム」を開く", "「常に許可」を開く", "「Talku」と「Bark」の＋を押す"]
+
+    var body: some View {
+        Form {
+            Section {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(spacing: 14) {
+                        Text("\(index + 1)")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(Color.brandFill, in: .circle)
+                        Text(step)
+                    }
+                }
+            } footer: {
+                Text("スクリーンタイムのパスコードがあるときは、設定した人に入れてもらってください。")
+            }
+        }
+        .navigationTitle("スクリーンタイム")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct HiddenRoomsScreen: View {
+    @Query(filter: #Predicate<Room> { $0.isHidden }, sort: \Room.updatedAt, order: .reverse) private var rooms: [Room]
+
+    var body: some View {
+        List(rooms) { room in
+            HStack(spacing: 12) {
+                RoomIcon(icon: room.icon, tint: room.tint, size: 40)
+                Text(room.name).font(.headline).lineLimit(1)
+                Spacer()
+                TextButton("表示する") { withAnimation { Store.shared.setHidden([room], false) } }
+            }
+        }
+        .overlay { if rooms.isEmpty { ContentUnavailableView { Text("非表示のルームはありません") } } }
+        .tint(Color.brand)
+        .navigationTitle("非表示のルーム")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
