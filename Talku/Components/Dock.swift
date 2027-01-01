@@ -26,6 +26,7 @@ final class Dock {
     /// 入力欄の後ろに敷いたもの。ここから入力欄を探す
     @ObservationIgnored fileprivate weak var pad: UIView?
     @ObservationIgnored private var typing: Task<Void, Never>?
+    @ObservationIgnored private var glider: Glider?
 
     var lift: CGFloat { max(keyboard, panel) }
 
@@ -69,7 +70,7 @@ final class Dock {
     /// 吹き出しの上から指で引き下げているあいだは、下がった分だけ送り直す。指の2倍動いてしまわないようにする
     private func follow(_ fall: CGFloat) {
         guard let scroll, scroll.isTracking, fall != 0 else { return }
-        let end = max(-scroll.adjustedContentInset.top, scroll.contentSize.height + scroll.adjustedContentInset.bottom - scroll.bounds.height)
+        let end = scroll.end
         let y = min(end, scroll.contentOffset.y + fall)
         if scroll.contentOffset.y < end || fall < 0 { scroll.contentOffset.y = y }
     }
@@ -95,6 +96,15 @@ final class Dock {
         return field.isFirstResponder || field.becomeFirstResponder()
     }
 
+    /// なめらかに、いちばん下へ
+    func glide() {
+        guard let scroll else { return }
+        glider?.stop()
+        glider = Glider(scroll)
+    }
+
+    func stopGliding() { glider?.stop() }
+
     /// 動きを付けずに、いちばん下へ
     fileprivate func settle() {
         guard isSettling, let scroll else { return }
@@ -102,7 +112,7 @@ final class Dock {
             isSettling = false
             return
         }
-        let inset = scroll.adjustedContentInset, end = max(-inset.top, scroll.contentSize.height + inset.bottom - scroll.bounds.height)
+        let end = scroll.end
         if abs(scroll.contentOffset.y - end) > 0.5 { scroll.contentOffset.y = end }
     }
 
@@ -127,6 +137,45 @@ final class Dock {
     fileprivate func pullPanel(_ distance: CGFloat) { withoutAnimation { panel = max(0, panelHeight - max(0, distance)) } }
 
     fileprivate func settlePanel() { withAnimation(Self.motion) { panel = panelHeight } }
+}
+
+/// 送ったばかりの行は、広がりながら出てくる。行き先を先に決めると手前で止まるので、動いていく下の端を最後まで追う
+@MainActor private final class Glider: NSObject {
+    private weak var scroll: UIScrollView?
+    private var clock: CADisplayLink?
+    private let start = CACurrentMediaTime()
+
+    init(_ scroll: UIScrollView) {
+        self.scroll = scroll
+        super.init()
+        let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.add(to: .main, forMode: .common)
+        self.clock = clock
+    }
+
+    func stop() {
+        clock?.invalidate()
+        clock = nil
+    }
+
+    @objc private func tick(_ clock: CADisplayLink) {
+        // 指で触ったら、そこでやめる
+        guard let scroll, scroll.window != nil, !scroll.isTracking, !scroll.isDragging else { return stop() }
+        let left = scroll.end - scroll.contentOffset.y, time = CACurrentMediaTime() - start
+        if abs(left) > 0.5 {
+            let step = min(0.05, max(0, clock.targetTimestamp - clock.timestamp))
+            // はじめはゆっくり動き出す
+            scroll.contentOffset.y += left * (1 - exp(-step * 15 * min(1, 0.3 + time * 7)))
+        } else if left != 0 {
+            scroll.contentOffset.y = scroll.end
+        }
+        if time > 0.8 { stop() }
+    }
+}
+
+private extension UIScrollView {
+    /// いちばん下まで送ったときの位置
+    var end: CGFloat { max(-adjustedContentInset.top, contentSize.height + adjustedContentInset.bottom - bounds.height) }
 }
 
 /// キーボードと同じ動きで、吹き出しと入力欄を運ぶ。

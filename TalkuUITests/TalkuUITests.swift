@@ -268,7 +268,10 @@ final class TalkuUITests: XCTestCase {
         shot("56-stickers-scrolled")
         high.press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.2)
         app.buttons["ハート"].firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1.2)
         shot("57-sticker-sent")
+        // 送ったら、いちばん下の吹き出しまで見えている
+        XCTAssertLessThan(text("いよいよ明日").frame.maxY, field.frame.minY)
 
         // 送信ボタンの長押しで送信予約
         field.tap()
@@ -297,7 +300,9 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
         shot("63-pins")
         // 一覧から押すと、その場所へ飛ぶ
-        app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).firstMatch.tap()
+        // 後ろに見えているトークの吹き出しではなく、一覧のほうを押す
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+        XCTAssertTrue(app.navigationBars["ピン留め"].waitForNonExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         shot("64-jumped")
         // リアクションを選ぶと、メニューも閉じる

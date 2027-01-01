@@ -219,7 +219,7 @@ private struct RoomTalk: View {
         }
     }
 
-    private func goDown() { withAnimation(.snappy(duration: 0.3)) { position.scrollTo(edge: .bottom) } }
+    private func goDown() { talk.dock.glide() }
 
     /// 大きく開いた写真をめくったら、トークもその写真の所まで送っておく
     private func follow(_ line: Line, _ proxy: ScrollViewProxy) {
@@ -231,6 +231,7 @@ private struct RoomTalk: View {
     private func jump(to id: String, _ proxy: ScrollViewProxy) {
         talk.jump = nil
         talk.dock.isSettling = false
+        talk.dock.stopGliding()
         guard let message = store.message(id) else { return }
         let depth = store.depth(of: message), row = Line(message).rowID
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)

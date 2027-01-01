@@ -59,7 +59,10 @@ struct LineSheet: View {
 
     var body: some View {
         SheetFrame(title: title) {
-            List(lines ?? []) { LineButton(line: $0, talk: talk) }
+            List(lines ?? []) { line in
+                LineButton(line: line, talk: talk)
+                    .listRowSeparator(line.id == lines?.first?.id ? .hidden : .automatic, edges: .top)
+            }
                 .overlay { if lines?.isEmpty == true { ContentUnavailableView { Text("まだありません") } } }
         }
         .onAppear { lines = Store.shared.lines(in: talk.room, matches) }
