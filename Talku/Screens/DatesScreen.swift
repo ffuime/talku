@@ -32,7 +32,7 @@ enum Days {
     }
 
     /// 付き合ってからの節目。1ヶ月ごと、1年ごと、100日ごと。次の周年は、先でも必ず入れる
-    static func milestones(from start: Date, after today: Date = Days.today, count: Int = 6) -> [(title: String, day: Date)] {
+    static func milestones(from start: Date, after today: Date = Days.today, count: Int = 4) -> [(title: String, day: Date)] {
         let passed = between(start, today) + 1
         let hundred = max(1, (passed + 99) / 100)
         let days = (0..<count).compactMap { step -> (title: String, day: Date)? in

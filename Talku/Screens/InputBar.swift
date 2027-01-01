@@ -34,10 +34,7 @@ struct InputBar: View {
             }
         }
         // 下へ払うと、キーボードやスタンプの画面を閉じる
-        .simultaneousGesture(DragGesture(minimumDistance: 16).onChanged { move in
-            guard move.translation.height > 24, move.translation.height > abs(move.translation.width) * 1.3 else { return }
-            putAway()
-        })
+        .gesture(SwipeDown { putAway() })
         .animation(.snappy(duration: 0.22), value: isEmpty)
         .animation(.snappy(duration: 0.22), value: isFocused)
         .onChange(of: isFocused) {
@@ -276,6 +273,39 @@ struct InputBar: View {
         .padding(.vertical, 8)
         .transition(.opacity)
     }
+}
+
+/// 下へ払う動き。入力欄の上から払うと SwiftUI の DragGesture には届かないので、UIKitで受け取る
+private struct SwipeDown: UIGestureRecognizerRepresentable {
+    let action: () -> Void
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
+            let speed = pan.velocity(in: view)
+            guard speed.y > 0, speed.y > abs(speed.x) * 1.3 else { return false }
+            // 長い文を上へ戻しているあいだは閉じない
+            var touched = view.hitTest(pan.location(in: view), with: nil)
+            while let current = touched {
+                if let text = current as? UITextView, text.contentOffset.y > 1 { return false }
+                touched = current.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    }
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) { if pan.state == .began { action() } }
 }
 
 /// キーボードの代わりに出る、スタンプの一覧

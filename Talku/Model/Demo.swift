@@ -18,7 +18,7 @@ import SwiftUI
         }
         precondition(BarkScreen.key(from: "https://example.com/") == nil)
         let noon = Days.date("2027-01-01")!
-        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["11ヶ月", "1周年", "1年1ヶ月", "400日目", "1年2ヶ月", "1年3ヶ月"])
+        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["11ヶ月", "1周年", "1年1ヶ月", "400日目"])
         precondition(Days.milestones(from: Days.date("2026-12-31")!, after: noon).last?.title == "1周年")
         precondition(Days.passed(from: Days.date("2026-02-14")!, to: noon) == "10ヶ月と18日")
 
@@ -94,14 +94,14 @@ import SwiftUI
 
     /// いろいろな種類のメッセージを入れたルーム
     private static func fillTrip(_ context: ModelContext, seq: inout Int, now: Date) {
-        Files.demo(face("mt-fuji", UIColor(hex: 0x8CC4E8), UIColor(hex: 0x36577C)), "demo-photo")
+        Files.demo(face("whale", UIColor(hex: 0x8CC4E8), UIColor(hex: 0x36577C)), "demo-photo")
         @discardableResult func add(_ author: String, _ minutes: Double, _ kind: MessageKind = .text, _ text: String = "", _ data: MessageData? = nil, reply: String? = nil) -> Message {
             let message = Message(roomID: "trip", authorID: author, kind: kind, text: text, data: data, sentAt: now.addingTimeInterval(-minutes * 60), seq: seq, replyID: reply)
             context.insert(message)
             seq += 1
             return message
         }
-        let album = [("torii", 0xF3C9B8, 0xC2452D, 360.0, 480.0), ("cherry-blossom", 0xF9DCE6, 0xD86C93, 480, 360), ("castle", 0xD9E4EE, 0x4A6079, 480, 480), ("onsen", 0xE6DDF2, 0x7A5EA8, 400, 480)]
+        let album = [("onigiri", 0xF3C9B8, 0xC2452D, 360.0, 480.0), ("cherry-blossom", 0xF9DCE6, 0xD86C93, 480, 360), ("sunflower", 0xD9E4EE, 0x4A6079, 480, 480), ("strawberry", 0xE6DDF2, 0x7A5EA8, 400, 480)]
         for (index, (icon, back, front, width, height)) in album.enumerated() {
             Files.demo(face(icon, UIColor(hex: UInt32(back)), UIColor(hex: UInt32(front)), CGSize(width: width, height: height)), "demo-album-\(index)")
             add("1", 100, .image, "", MessageData(key: "demo-album-\(index)", width: width, height: height, group: "demo-album"))

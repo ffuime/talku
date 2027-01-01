@@ -38,6 +38,7 @@ struct PhotoTile: View {
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { spots.frames[line.id] = $0 }
         .onDisappear { spots.frames[line.id] = nil }
         .accessibilityLabel("写真")
+        .accessibilityIdentifier("photo")
     }
 }
 

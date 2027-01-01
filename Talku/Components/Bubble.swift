@@ -44,7 +44,7 @@ private struct ThoughtShape: Shape {
 /// 吹き出しの、相手側の上の角に乗るリアクション
 private struct Reactions: View {
     /// 吹き出しの上に空けておく高さ
-    static let space: CGFloat = 24
+    static let space: CGFloat = 30
     private static let size: CGFloat = 34
 
     let line: Line

@@ -89,7 +89,7 @@ final class TalkuUITests: XCTestCase {
         row("メイン").press(forDuration: 1.2)
         XCTAssertTrue(app.buttons["非表示"].waitForExistence(timeout: 5))
         shot("06-preview")
-        text("中で待ってて").tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
         XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 8))
         shot("06-preview-opened")
         app.navigationBars.buttons.firstMatch.tap()
@@ -121,6 +121,9 @@ final class TalkuUITests: XCTestCase {
         field.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
         shot("21-keyboard")
+        // キーボードのすぐ上に、最後のメッセージが見えている
+        let last = text("中で待ってて").frame
+        XCTAssertTrue(last.maxY < field.frame.minY + 4 && last.maxY > app.frame.height * 0.35, "\(last)")
         field.typeText("good\nmorning")
         shot("22-typing")
         app.buttons["送信"].firstMatch.tap()
@@ -240,7 +243,7 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
         row("旅行の計画").tap()
         XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 5))
-        let photo = app.buttons["写真"].firstMatch
+        let photo = app.buttons["photo"].firstMatch
         reveal(photo)
         shot("80-album")
         photo.tap()
@@ -259,7 +262,8 @@ final class TalkuUITests: XCTestCase {
         middle.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.85)))
         XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
         shot("84-viewer-closed")
-        app.buttons["写真"].firstMatch.tap()
+        reveal(photo)
+        photo.tap()
         XCTAssertTrue(app.buttons["返信"].waitForExistence(timeout: 5))
         app.buttons["返信"].firstMatch.tap()
         XCTAssertTrue(app.buttons["返信をやめる"].waitForExistence(timeout: 5))
@@ -270,7 +274,7 @@ final class TalkuUITests: XCTestCase {
         app.buttons["写真とファイル"].firstMatch.tap()
         XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
         shot("86-files")
-        app.buttons.matching(identifier: "写真").allElementsBoundByIndex.last?.tap()
+        app.buttons.matching(identifier: "photo").allElementsBoundByIndex.last?.tap()
         XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5))
         shot("87-files-viewer")
         app.buttons["閉じる"].firstMatch.tap()
@@ -282,7 +286,7 @@ final class TalkuUITests: XCTestCase {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
         app.buttons["記念日"].firstMatch.tap()
-        XCTAssertTrue(text("心の誕生日").waitForExistence(timeout: 5))
+        XCTAssertTrue(text("11ヶ月").waitForExistence(timeout: 5))
         shot("70-dates")
         app.buttons["追加"].firstMatch.tap()
         let name = app.textFields["記念日の名前"]

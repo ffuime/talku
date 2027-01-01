@@ -29,10 +29,8 @@ private struct RoomTalk: View {
     @Query private var latest: [Message]
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var isAway = false
-    /// いちばん下より、さらに下まで行っている
-    @State private var isOver = false
     @State private var isMoving = false
-    @State private var height: CGFloat = 800
+    @State private var keeper = BottomKeeper()
     @State private var isEditing = false
     @State private var isDeleting = false
     @State private var isHiding = false
@@ -66,6 +64,7 @@ private struct RoomTalk: View {
             .scrollTargetLayout()
             .padding(.horizontal, 10)
             .padding(.vertical, 10)
+            .background(alignment: .bottom) { BottomKeeper.Marker(keeper: keeper).frame(height: 1) }
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom)
@@ -74,23 +73,15 @@ private struct RoomTalk: View {
         .scrollEdgeEffectStyle(.hard, for: .top)
         .scrollEdgeEffectStyle(.soft, for: .bottom)
         .background(Color.page)
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .onTapGesture { if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } } }
         .onScrollGeometryChange(for: Bool.self) { geo in
             geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height > geo.contentInsets.top + 160
         } action: { _, value in
             withAnimation { isAway = value }
         }
-        .onScrollGeometryChange(for: Bool.self) { geo in
-            geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height < geo.contentInsets.top - 24
-        } action: { _, value in
-            isOver = value
-        }
-        .onScrollPhaseChange { _, phase in isMoving = phase != .idle }
-        .task(id: isOver && !isMoving) {
-            // キーボードなどの高さが変わったあとに、空白が残ることがある
-            guard isOver, !isMoving, (try? await Task.sleep(for: .milliseconds(200))) != nil else { return }
-            withAnimation(.snappy(duration: 0.25)) { position.scrollTo(edge: .bottom) }
+        .onScrollPhaseChange { _, phase in
+            isMoving = phase != .idle
+            if !isMoving { keeper.check() }
         }
         .onChange(of: newest?.id) {
             // 上のほうを読んでいるときは動かさない。自分が送ったときは下まで行く
@@ -102,7 +93,8 @@ private struct RoomTalk: View {
         .onChange(of: talk.jump) { if let id = talk.jump { jump(to: id) } }
         .overlay(alignment: .bottomTrailing) { if isAway { bottomButton } }
         .safeAreaBar(edge: .bottom) {
-            if talk.selection != nil { selectionBar(lines) } else { InputBar(talk: talk) }
+            Group { if talk.selection != nil { selectionBar(lines) } else { InputBar(talk: talk) } }
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { keeper.barTop = $0 }
         }
         // 入力欄と同じ入れ物に置くと、スタンプを送った分だけ、ぼかしが吹き出しの上まで広がってしまう
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -222,7 +214,7 @@ private struct RoomTalk: View {
 
     /// 大きく開いた写真をめくったら、トークもその写真の所まで送っておく
     private func follow(_ line: Line) {
-        if let frame = talk.spots.frames[line.id], frame.minY > 120, frame.maxY < height - 20 { return }
+        if let frame = talk.spots.frames[line.id], frame.minY > 120, frame.maxY < keeper.barTop { return }
         position.scrollTo(id: line.rowID, anchor: .center)
     }
 
