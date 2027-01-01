@@ -9,9 +9,10 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'Talku/Assets.xcassets/Qicons');
 
 const ui = `settings plus cursor check close pencil pin pin-off trash eye eye-off mail-open bell bell-2 bell-off lock-4 unlock
-more-horizontal send copy chevron-down user user-plus refresh upload image key search clock external-link hourglass`;
+more-horizontal send copy chevron-down user user-plus refresh upload image key search search-2 clock external-link hourglass
+calendar-heart calendar-clock reply bookmark thread undo mic camera file map-pin smile-plus palette text keyboard message-off`;
 // スワイプの操作に使う
-const filled = `mail-open pin pin-off pencil eye-off trash lock-4 send bell-off check-circle`;
+const filled = `mail-open pin pin-off pencil eye-off trash lock-4 send bell-off check-circle cat play pause bookmark file map-pin reply`;
 // 状況。ライブアクティビティでも使うので、Shared に置く
 const status = `bath bike utensils notebook coffee shapes`;
 
@@ -48,6 +49,13 @@ squirrel lion tiger monkey pig sheep alpaca elephant giraffe hedgehog capybara o
 turtle whale dolphin octopus unicorn dinosaur ghost robot alien astronaut onigiri strawberry sunflower cherry-blossom crown star
 heart user`;
 
+// すぐ送れるスタンプ。名前:カラー
+const sticker = `heart:rose hand-heart:pink heart-hands:coral love-letter:red kiss:magenta star-eyes:amber smile:orange laugh:yellow
+wink:lime cool:sky nerd:indigo angel-face:lavender surprised:cyan sad:blue cry:sky sob:navy angry:red sleepy:purple ghost:slate
+thumbs-up:brand thumbs-down:slate clap:orange pray:amber raising-hand:teal peace:green sparkles:amber party-hat:magenta gift:rose
+cake:pink fireworks:indigo moon-stars:navy sun:orange home:brand train:teal bath:cyan coffee:brown beer:amber ramen:coral
+onigiri:forest cat:caramel dog:sand rabbit:pink bear:brown panda:ink penguin:blue chick:yellow`;
+
 const words = s => s.trim().split(/\s+/);
 const groups = Object.entries(category).map(([title, names]) => [title, words(names)]);
 const styles = new Map();
@@ -56,6 +64,8 @@ want(words(ui), 'outline');
 want(words(filled), 'fill');
 
 groups.forEach(([, names]) => want(names, 'duotone'));
+const stickers = words(sticker).map(s => s.split(':'));
+want(stickers.map(([n]) => n), 'duotone');
 want(words(avatar), 'fill');
 
 const src = process.argv[2]
@@ -141,9 +151,13 @@ ${groups.map(([title, names]) => `            // ${title}
             ${wrap(words(avatar).map(q))}
     ]
 
+    static let stickers: [(icon: String, tint: Tint)] = [
+            ${wrap(stickers.map(([n, t]) => `(${q(n)}, .${t})`))}
+    ]
+
     /// 読み上げ用の名前
     static let names: [String: String] = [
-            ${wrap([...new Set([...seen, ...words(avatar)])].sort().map(n => `${q(n)}: ${q(icons.get(n).ja)}`))}
+            ${wrap([...new Set([...seen, ...words(avatar), ...stickers.map(([n]) => n)])].sort().map(n => `${q(n)}: ${q(icons.get(n).ja)}`))}
     ]
 }
 `);

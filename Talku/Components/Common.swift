@@ -39,7 +39,7 @@ struct Face: View {
         }
         .frame(width: size, height: size)
         .background(tint.color.opacity(0.2))
-        .background(Color(.systemBackground))
+        .background(Color.page)
         .clipShape(.circle)
         .accessibilityHidden(true)
         .task(id: person?.photo) {
@@ -75,7 +75,7 @@ struct MainButton: View {
                 if let icon { QIcon(name: icon, size: 22) }
                 Text(title)
             }
-            .font(.headline)
+            .font(.ui(.headline))
             .frame(width: 184, height: 38)
         }
         .buttonStyle(.glassProminent)
@@ -96,7 +96,7 @@ struct TextButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.subheadline.weight(.medium))
+                .font(.ui(.subheadline, .medium))
                 .padding(.horizontal, 10)
                 .frame(minHeight: 40)
                 .contentShape(.rect)
@@ -167,6 +167,28 @@ struct IconGrid: View {
     }
 }
 
+/// 検索できるアイコンの一覧
+struct IconSearchGrid: View {
+    @Binding var search: String
+    let tint: Tint
+    @Binding var selection: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            QIcon(name: "search", size: 20).foregroundStyle(.secondary)
+            TextField("アイコンを検索", text: $search).autocorrectionDisabled().submitLabel(.search)
+        }
+        let icons = IconCatalog.search(search)
+        if icons.isEmpty {
+            Text("見つかりませんでした").foregroundStyle(.secondary)
+        } else {
+            IconGrid(icons: icons, style: .duotone, tint: tint, selection: $selection)
+                .frame(minHeight: search.isEmpty ? nil : 320, alignment: .top)
+                .listRowSeparator(.hidden, edges: .bottom)
+        }
+    }
+}
+
 struct TintGrid: View {
     @Binding var selection: Tint
 
@@ -189,12 +211,6 @@ struct TintGrid: View {
         }
         .padding(.vertical, 4)
     }
-}
-
-extension Color {
-    static let brand = Color("AccentColor")
-    /// 白い文字を載せる面に使うブランドカラー
-    static let brandFill = Color("BrandFill")
 }
 
 extension Binding {

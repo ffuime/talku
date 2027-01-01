@@ -12,9 +12,14 @@ import SwiftUI
         precondition(Store.inviteCode(from: "abcdef-234567") == "ABCDEF234567")
         precondition(Store.inviteCode(from: "abc") == nil)
 
+        let noon = Days.date("2027-01-01")!
+        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["1周年", "400日目", "500日目", "600日目"])
+
         let container = try! ModelContainer(for: Room.self, Message.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
         Guard.shared.alwaysPasses = true
+        // 見た目の設定が、前の回から残らないようにする
+        for key in ["look.mode", "look.light", "look.dark", "look.font"] { UserDefaults.standard.removeObject(forKey: key) }
         // -server を渡すと、見本は入れずに手元のサーバーへつなぐ
         if let server = UserDefaults.standard.string(forKey: "server").flatMap({ URL(string: $0) }) {
             Store.shared.start(context, file: nil, server: server)
@@ -35,7 +40,11 @@ import SwiftUI
             Person(id: "2", name: "心", icon: "cat", tint: "sand", photo: "demo-2",
                    note: Note(text: "紅白どっち勝ったん", emoji: nil, at: now.milliseconds),
                    status: Status(id: "s", kind: .bath, label: nil, at: now.milliseconds), notifies: true),
-        ], reads: ["main": 18])
+        ], reads: ["main": 18, "trip": 40], dates: [
+            Anniversary(id: Anniversary.startID, name: "付き合った日", icon: "heart", tint: "rose", day: Days.text(now.addingTimeInterval(-321 * 24 * hour)), yearly: true),
+            Anniversary(id: "birthday", name: "心の誕生日", icon: "cake", tint: "pink", day: "2003-05-12", yearly: true),
+            Anniversary(id: "travel", name: "旅行", icon: "plane", tint: "sky", day: Days.text(now.addingTimeInterval(20 * 24 * hour)), yearly: false),
+        ])
 
         let rooms = [("main", "メイン", "message-heart", "brand", false), ("memo", "ちょいメモ", "sticky-note", "amber", false),
                      ("secret", "ヒミツのこと", "key", "rose", true), ("trip", "旅行の計画", "plane", "sky", false)]
@@ -65,11 +74,36 @@ import SwiftUI
         add("memo", "2", 3 * hour, "牛乳と卵、あと電池")
         add("secret", "2", 5 * hour, "誰にも言わないでね")
         add("trip", "1", 80 * hour, "新幹線は10時の便をとったよ")
+        fillTrip(context, seq: &seq, now: now)
+        made["trip"]?.lastText = "スタンプ"
+        made["trip"]?.updatedAt = now.addingTimeInterval(-60 * minute)
         made["memo"]?.unread = 1
         made["secret"]?.unread = 1
         made["trip"]?.isPinned = true
         made["trip"]?.isMuted = true
         try? context.save()
+    }
+
+    /// いろいろな種類のメッセージを入れたルーム
+    private static func fillTrip(_ context: ModelContext, seq: inout Int, now: Date) {
+        Files.demo(face("mt-fuji", UIColor(hex: 0x8CC4E8), UIColor(hex: 0x36577C)), "demo-photo")
+        @discardableResult func add(_ author: String, _ minutes: Double, _ kind: MessageKind = .text, _ text: String = "", _ data: MessageData? = nil, reply: String? = nil) -> Message {
+            let message = Message(roomID: "trip", authorID: author, kind: kind, text: text, data: data, sentAt: now.addingTimeInterval(-minutes * 60), seq: seq, replyID: reply)
+            context.insert(message)
+            seq += 1
+            return message
+        }
+        add("2", 90, .image, "", MessageData(key: "demo-photo", width: 480, height: 480))
+        let question = add("2", 89, .text, "ここ行きたい！ https://ffui.me/")
+        question.isPinned = true
+        question.reactions = ["1": "❤️"]
+        add("1", 80, .text, "いいね、2日目に行こう", reply: question.id).isEdited = true
+        add("1", 78, .file, "", MessageData(key: "demo-file", name: "旅のしおり.pdf", size: 1_240_000))
+        add("2", 70, .voice, "", MessageData(key: "demo-voice", seconds: 14))
+        add("2", 69, .location, "", MessageData(name: "富士急ハイランド", lat: 35.4869, lng: 138.7806)).laterBy = "1"
+        add("2", 62, .sticker, "", MessageData(icon: "star-eyes", tint: "amber"))
+        add("1", 60, .sticker, "", MessageData(icon: "thumbs-up", tint: "brand"))
+        context.insert(Message(roomID: "trip", authorID: "1", text: "いよいよ明日だね！", sentAt: now.addingTimeInterval(24 * 3600), seq: Message.scheduled))
     }
 
     private static func face(_ icon: String, _ back: UIColor, _ front: UIColor) -> UIImage {

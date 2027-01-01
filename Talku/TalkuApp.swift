@@ -20,7 +20,7 @@ struct TalkuApp: App {
     private static func open() -> ModelContainer {
         if let container = try? ModelContainer(for: Room.self, Message.self) { return container }
         let url = ModelConfiguration().url
-        for end in ["", "-shm", "-wal"] { try? FileManager.default.removeItem(at: URL(filePath: url.path() + end)) }
+        for end in ["", "-shm", "-wal"] { try? FileManager.default.removeItem(at: URL(filePath: url.path(percentEncoded: false) + end)) }
         try? FileManager.default.removeItem(at: Store.defaultFile)
         do {
             return try ModelContainer(for: Room.self, Message.self)
@@ -45,12 +45,13 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
     @State private var path: [String] = []
     @State private var invited = ""
+    @State private var isShowingDates = false
 
     var body: some View {
         Group {
             if store.isOn {
                 NavigationStack(path: $path) {
-                    HomeScreen { room in Task { await open(room) } }
+                    HomeScreen(isShowingDates: $isShowingDates) { room in Task { await open(room) } }
                         .navigationDestination(for: String.self) { RoomDestination(id: $0) }
                 }
             } else {
@@ -60,10 +61,13 @@ struct RootView: View {
         .alert(store.notice ?? "", isPresented: Binding { store.notice != nil } set: { if !$0 { store.notice = nil } }) {
             Button("OK") {}
         }
+        .environment(\.font, Look.shared.font == .system ? nil : .ui(.body))
         .onOpenURL(perform: openURL)
         .onChange(of: phase, initial: true) {
             switch phase {
-            case .active: store.connect()
+            case .active:
+                Look.shared.apply()
+                store.connect()
             case .background: leave()
             default: break
             }
@@ -88,6 +92,9 @@ struct RootView: View {
                 if store.room(id) == nil { await store.sync() }
                 if let room = store.room(id) { await open(room) }
             }
+        case "dates":
+            path = []
+            isShowingDates = store.isOn
         default: path = []
         }
     }

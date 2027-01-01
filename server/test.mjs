@@ -26,7 +26,7 @@ const sync = async (token, since, ...ops) => {
   return r.data
 }
 const wait = ms => new Promise(r => setTimeout(r, ms))
-const settle = async count => { for (let i = 0; i < 60 && pushed.length < count; i++) await wait(50); await wait(150); return pushed.splice(0) }
+const settle = async count => { for (let i = 0; i < (count > 50 ? 8 : 60) && pushed.length < count; i++) await wait(50); await wait(150); return pushed.splice(0) }
 
 // 紐付け
 assert.equal((await call('POST', '/couples', { body: { me: { name: '' } } })).status, 400)
@@ -113,6 +113,87 @@ assert.deepEqual((await sync(b.token, 0)).rooms.filter(x => x.id === made).map(x
 await sync(a.token, 0, { t: 'room.delete', room: made })
 r = await sync(b.token, 0, { t: 'send', id: randomUUID(), room: made, text: '遅い' }, { t: 'room', id: made, name: '復活', icon: 'plane', tint: 'sky', locked: false })
 assert.deepEqual([r.refused.length, r.rooms.find(x => x.id === made).deleted], [2, true])
+
+// 返信、編集、リアクション、ピン留め、あとで返信
+const get = async (token, id) => (await sync(token, 0)).messages.find(x => x.id === id)
+const m1 = randomUUID(), m2 = randomUUID()
+await sync(a.token, 0, { t: 'send', id: m1, room: main, text: 'なに食べる？' })
+await sync(b.token, 0, { t: 'later', id: m1, value: true }, { t: 'react', id: m1, emoji: '❤️' }, { t: 'pin', id: m1, value: true })
+r = await get(a.token, m1)
+assert.deepEqual([r.later, r.reactions, r.pinned], ['2', { 2: '❤️' }, true])
+assert.equal((await sync(a.token, 0, { t: 'unsend', id: m1 })).refused.length, 1, '相手が反応したら取り消せない')
+assert.equal((await sync(b.token, 0, { t: 'edit', id: m1, text: '改ざん' })).refused.length, 1, '相手のものは編集できない')
+await sync(b.token, 0, { t: 'send', id: m2, room: main, text: 'おすし', reply: m1 })
+await sync(a.token, 0, { t: 'edit', id: m1, text: 'なに食べよう？' })
+r = await get(a.token, m1)
+assert.deepEqual([r.later, r.text, r.edited, (await get(a.token, m2)).reply], [null, 'なに食べよう？', true, m1])
+
+// 自分の画面から削除は相手に影響しない。送信取消は両方から消える
+await sync(a.token, 0, { t: 'hide', id: m2 })
+assert.deepEqual([(await get(a.token, m2)).gone, (await get(b.token, m2)).gone], [true, false])
+const m3 = randomUUID()
+await settle(99)
+await sync(a.token, 0, { t: 'send', id: m3, room: main, text: 'まちがい' }); await wait(150)
+await sync(a.token, 0, { t: 'unsend', id: m3 })
+assert.deepEqual((await settle(2)).map(x => [x.id, x.delete]), [[m3, undefined], [m3, '1']])
+r = await get(b.token, m3)
+assert.deepEqual([r.gone, r.text], [true, ''])
+const m4 = randomUUID()
+await sync(a.token, 0, { t: 'send', id: m4, room: main, text: '先' })
+await sync(b.token, 0, { t: 'send', id: randomUUID(), room: main, text: '後' })
+assert.equal((await sync(a.token, 0, { t: 'unsend', id: m4 })).refused.length, 1, '相手が次を送ったら取り消せない')
+
+// ミュートと、内容を隠して送信
+await settle(99)
+await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: 'しーっ', silent: true })
+await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: 'サプライズ', hidden: true })
+p = await settle(1)
+assert.deepEqual([p.length, /^\d+件のメッセージ$/.test(p[0].body), p[0].id], [1, true, main])
+
+// 送信予約。送られるまで相手には見えず、時刻になると両方に知らせる
+const due = randomUUID()
+await call('POST', '/bark', { token: a.token, body: { key: 'aaaaaaaaaaaa' } })
+await settle(1)
+await sync(a.token, 0, { t: 'send', id: due, room: main, text: 'おたんじょうびおめでとう', due: Date.now() + 1500 })
+assert.deepEqual([(await get(b.token, due)), (await get(a.token, due)).due > 0], [undefined, true])
+p = await settle(2)
+assert.deepEqual(p.map(x => [x.device_key, x.title]), [['bbbbbbbbbbbb', 'メッセージが届きました'], ['aaaaaaaaaaaa', '送信予約されたメッセージが送信されました']])
+assert.deepEqual([(await get(b.token, due)).text, (await get(a.token, due)).due], ['おたんじょうびおめでとう', null])
+const later = randomUUID()
+await sync(a.token, 0, { t: 'send', id: later, room: main, text: '来年', due: Date.now() + 3e8 })
+await sync(a.token, 0, { t: 'due', id: later, due: Date.now() - 1 })
+assert.equal((await settle(2)).length, 2)
+
+// ファイル。大きいものも同じ中身で戻り、取り消すと消える
+const put = (token, key, data) => fetch(`${server}/files/${key}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/jpeg' }, body: data })
+const load = (token, key) => fetch(`${server}/files/${key}`, { headers: { Authorization: `Bearer ${token}` } })
+const key = randomUUID(), bytes = new Uint8Array(4_000_000).map((_, i) => (i * 31 + (i >> 9)) & 255)
+assert.equal((await put(a.token, key, bytes)).status, 200)
+const back = await load(b.token, key)
+assert.deepEqual([back.status, back.headers.get('content-type'), Buffer.compare(Buffer.from(await back.arrayBuffer()), Buffer.from(bytes))], [200, 'image/jpeg', 0])
+assert.equal((await fetch(`${server}/files/${key}`)).status, 404)
+const image = randomUUID()
+assert.equal((await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, kind: 'image', data: { key: randomUUID(), width: 1, height: 1 } })).refused.length, 1)
+await sync(a.token, 0, { t: 'send', id: image, room: main, kind: 'image', data: { key, width: 4, height: 3, evil: 1 } })
+assert.deepEqual((await get(b.token, image)).data, { key, width: 4, height: 3 })
+assert.equal((await settle(1))[0].body, '写真を送信しました')
+await sync(a.token, 0, { t: 'unsend', id: image })
+assert.equal((await load(a.token, key)).status, 404)
+
+// スタンプ。一覧から消しても、送ったものは残る
+const art = randomUUID(), sticker = randomUUID(), used = randomUUID()
+await put(b.token, art, new Uint8Array(1000))
+await sync(b.token, 0, { t: 'sticker', id: sticker, key: art }, { t: 'send', id: used, room: main, kind: 'sticker', data: { key: art, width: 9, height: 9 } }, { t: 'send', id: randomUUID(), room: main, kind: 'sticker', data: { icon: 'cat', tint: 'rose' } }, { t: 'send', id: randomUUID(), room: main, kind: 'location', data: { lat: 35.6, lng: 139.7, name: '東京駅' } })
+assert.equal((await sync(a.token, 0)).stickers.filter(x => !x.deleted).length, 1)
+await sync(a.token, 0, { t: 'sticker.delete', id: sticker })
+assert.deepEqual([(await sync(b.token, 0)).stickers[0].deleted, (await load(a.token, art)).status], [true, 200])
+
+// 記念日
+r = await sync(a.token, 0, { t: 'date', id: 'start', name: '付き合った日', icon: 'heart', tint: 'rose', day: '2026-02-30', yearly: true }, { t: 'date', id: 'start', name: '付き合った日', icon: 'heart', tint: 'rose', day: '2026-02-14', yearly: true })
+assert.deepEqual([r.refused.length, r.dates.map(x => [x.id, x.day, x.yearly])], [1, [['start', '2026-02-14', true]]])
+await sync(b.token, 0, { t: 'date.delete', id: 'start' })
+assert.equal((await sync(a.token, 0)).dates[0].deleted, true)
+await settle(99)
 
 // 多いときは分けて受け取り、抜けも重なりもない
 for (let n = 0; n < 11; n++) await sync(a.token, 0, ...Array.from({ length: 50 }, (_, i) => ({ t: 'send', id: randomUUID(), room: room['ちょいメモ'], text: `${n * 50 + i}` })))

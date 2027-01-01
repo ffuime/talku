@@ -2,6 +2,7 @@ import SwiftData
 import SwiftUI
 
 struct HomeScreen: View {
+    @Binding var isShowingDates: Bool
     let open: (Room) -> Void
 
     private let store = Store.shared
@@ -50,18 +51,22 @@ struct HomeScreen: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color.page)
         .animation(.default, value: shown.map(\.id))
         .animation(.default, value: selection)
         .refreshable { await store.sync() }
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { isShowingDates = true } label: { Label("記念日", image: "q-calendar-heart") }
                 Button { isShowingSettings = true } label: { Label("設定", image: "q-settings") }
             }
         }
         .safeAreaBar(edge: .bottom) { if let selection { actions(shown.filter { selection.contains($0.id) }) } }
         .sheet(isPresented: $isShowingSettings) { SettingsScreen() }
-        .sheet(isPresented: $isWritingNote) { NoteSheet() }
+        .sheet(isPresented: $isShowingDates) { DatesScreen() }
+        .fullScreenCover(isPresented: $isWritingNote) { NoteComposer() }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .sheet(item: $editor) { RoomEditor(room: $0.room) }
         .alert(deleting.count > 1 ? "\(deleting.count)個のルームを削除しますか？" : "「\(deleting.first?.name ?? "")」を削除しますか？",
@@ -129,7 +134,7 @@ struct HomeScreen: View {
 
     private var header: some View {
         HStack(spacing: 2) {
-            Text("トークルーム").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+            Text("トークルーム").font(.ui(.title2, .bold)).accessibilityAddTraits(.isHeader)
             Spacer()
             if selection == nil {
                 headerButton("選択", icon: "cursor") { selection = [] }
@@ -289,7 +294,7 @@ struct RoomRow: View {
             RoomIcon(icon: room.icon, tint: room.tint, size: 50)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(room.name).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                    Text(room.name).font(.ui(size: 18, .semibold)).lineLimit(1)
                     if room.isLocked {
                         QIcon(name: "lock-4", style: .fill, size: 15)
                             .foregroundStyle(.tertiary)
@@ -299,7 +304,7 @@ struct RoomRow: View {
                 }
                 if !room.isLocked, let text = room.lastText {
                     Text(text.split(whereSeparator: \.isNewline).joined(separator: " "))
-                        .font(.system(size: 14))
+                        .font(.ui(size: 14))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -309,11 +314,11 @@ struct RoomRow: View {
                 HStack(spacing: 4) {
                     if room.isPinned { mark("pin", label: "ピン留め") }
                     if room.isMuted { mark("bell-off", label: "通知OFF") }
-                    if room.lastText != nil { Text(room.updatedAt.listLabel).font(.caption).foregroundStyle(.secondary) }
+                    if room.lastText != nil { Text(room.updatedAt.listLabel).font(.ui(.caption)).foregroundStyle(.secondary) }
                 }
                 if room.unread > 0 {
                     Text(room.unread > 99 ? "99+" : "\(room.unread)")
-                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .font(.ui(.caption, .semibold).monospacedDigit())
                         .foregroundStyle(.white)
                         .padding(.horizontal, 6)
                         .frame(minWidth: 21, minHeight: 21)
@@ -341,6 +346,16 @@ extension Date {
     }
 
     var timeLabel: String { formatted(.dateTime.hour().minute().locale(Self.japanese)) }
+
+    /// 日付だけ。今年でなければ年も出す
+    var dayOnlyLabel: String {
+        let isThisYear = Calendar.current.isDate(self, equalTo: Date(), toGranularity: .year)
+        let day = Date.FormatStyle.dateTime.month(.defaultDigits).day().locale(Self.japanese)
+        return formatted(isThisYear ? day : day.year())
+    }
+
+    /// 検索などの一覧に出す、日付と時刻
+    var fullLabel: String { Calendar.current.isDateInToday(self) ? timeLabel : "\(dayOnlyLabel) \(timeLabel)" }
 
     /// トークの日付の区切り
     var dayLabel: String {

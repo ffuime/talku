@@ -100,13 +100,13 @@ struct StartScreen: View {
                 Text(verbatim: "Talku").font(.system(size: 40, weight: .bold, design: .rounded)).foregroundStyle(Color.brand)
                 FacePicker(draft: draft)
                 TextField("あなたの名前", text: $draft.name)
-                    .font(.title3)
+                    .font(.ui(.title3))
                     .multilineTextAlignment(.center)
                     .textContentType(.nickname)
                     .submitLabel(.done)
                     .focused($isFocused)
                     .padding(.vertical, 14)
-                    .background(Color(.secondarySystemBackground), in: .capsule)
+                    .background(Color.primary.opacity(0.06), in: .capsule)
                     .frame(maxWidth: 280)
                 VStack(spacing: 10) {
                     if code.isEmpty {
@@ -124,6 +124,7 @@ struct StartScreen: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .background(Color.page)
         .tint(Color.brand)
         .overlay { if isWorking { ProgressView().controlSize(.large) } }
         .alert("招待コード", isPresented: $isJoining) {
@@ -181,7 +182,7 @@ struct InviteSheet: View {
         }
         .tint(Color.primary)
         .presentationDetents([.height(520), .large])
-        .presentationBackground(Color(.systemBackground))
+        .presentationBackground(Color.page)
         .task {
             guard store.invite == nil else { return }
             do { try await store.renewInvite() } catch { message = error.localizedDescription }
@@ -213,7 +214,7 @@ struct InviteSheet: View {
                     QIcon(name: "upload", size: 22)
                     Text("リンクを送る")
                 }
-                .font(.headline)
+                .font(.ui(.headline))
                 .frame(width: 184, height: 38)
             }
             .buttonStyle(.glassProminent)

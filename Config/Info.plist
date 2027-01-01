@@ -22,6 +22,22 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSCameraUsageDescription</key>
+	<string>写真を撮って送るときに使います。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>ボイスメッセージを録るときに使います。</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>いまいる場所を送るときに使います。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>届いた写真を保存するときに使います。</string>
+	<key>UIAppFonts</key>
+	<array>
+		<string>YuseiMagic-Regular.ttf</string>
+		<string>KosugiMaru-Regular.ttf</string>
+		<string>LINESeedJP-Regular.ttf</string>
+		<string>LINESeedJP-Bold.ttf</string>
+		<string>DotGothic16-Regular.ttf</string>
+	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>ロックしたトークルームを開くときに使います。</string>
 	<key>NSSupportsLiveActivities</key>

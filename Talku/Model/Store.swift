@@ -14,6 +14,8 @@ final class Store {
     private(set) var invite: String?
     /// 相手が、それぞれのルームをどこまで読んだか
     private(set) var partnerReads: [String: Int] = [:]
+    private(set) var stickers: [StickerItem] = []
+    private(set) var dates: [Anniversary] = []
     private(set) var problem: String?
     /// 画面で一度だけ知らせること
     var notice: String?
@@ -34,6 +36,9 @@ final class Store {
     @ObservationIgnored private var link: Task<Void, Never>?
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var viewing: String?
+    @ObservationIgnored private var uploading: Task<Void, Never>?
+    /// いま送っている途中の操作
+    @ObservationIgnored private var inFlight: Set<String> = []
 
     private struct Saved: Codable {
         /// どの組の、どの席のデータか。違っていたら使わない
@@ -43,6 +48,8 @@ final class Store {
         var invite: String?
         var reads: [String: Int] = [:]
         var outbox: [Op] = []
+        var stickers: [String: StickerItem] = [:]
+        var dates: [String: Anniversary] = [:]
     }
 
     static var defaultFile: URL { URL.applicationSupportDirectory.appending(path: "state.json") }
@@ -77,6 +84,9 @@ final class Store {
         if people != state.people { people = state.people }
         if invite != state.invite { invite = state.invite }
         if partnerReads != state.reads { partnerReads = state.reads }
+        let stickers = state.stickers.values.sorted { $0.at > $1.at }, dates = state.dates.values.sorted { ($0.day, $0.id) < ($1.day, $1.id) }
+        if self.stickers != stickers { self.stickers = stickers }
+        if self.dates != dates { self.dates = dates }
     }
 
     private func store() {
@@ -165,12 +175,131 @@ final class Store {
         try? context.fetch(FetchDescriptor<Room>(predicate: #Predicate { $0.id == id })).first
     }
 
-    func send(_ text: String, to room: Room) {
-        let message = Message(roomID: room.id, authorID: myID, text: text)
+    func message(_ id: String) -> Message? {
+        try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.id == id })).first
+    }
+
+    /// 送り方。送信ボタンの長押しで選ぶ
+    struct Way {
+        var reply: String?
+        var isSilent = false
+        var isHidden = false
+        var due: Date?
+    }
+
+    /// file を渡すと、先にファイルを送ってからメッセージを送る
+    func send(_ kind: MessageKind = .text, text: String = "", data: MessageData? = nil, file: Data? = nil, to room: Room, way: Way = Way()) {
+        if let file, let key = data?.key { Files.keep(file, key) }
+        let message = Message(roomID: room.id, authorID: myID, kind: kind, text: text, data: data, sentAt: way.due ?? Date(),
+                              seq: way.due == nil ? Message.waiting : Message.scheduled, replyID: way.reply)
         context.insert(message)
-        room.lastText = text
-        room.updatedAt = message.sentAt
-        enqueue(Op(t: "send", id: message.id, room: room.id, text: text))
+        if way.due == nil {
+            room.lastText = message.summary
+            room.updatedAt = message.sentAt
+        }
+        if let reply = way.reply, let target = self.message(reply), target.laterBy == myID { target.laterBy = nil }
+        enqueue(Op(t: "send", id: message.id, room: room.id, text: text, kind: kind.rawValue, hidden: way.isHidden, data: data, reply: way.reply,
+                   silent: way.isSilent, due: way.due.map { Int($0.milliseconds) }, upload: file == nil ? nil : data?.key))
+    }
+
+    func edit(_ message: Message, text: String) {
+        guard message.text != text else { return }
+        message.text = text
+        if !message.isScheduled { message.isEdited = true }
+        enqueue(Op(t: "edit", id: message.id, text: text))
+        touch(message.roomID)
+    }
+
+    /// 送信予約の時刻を変える。nil なら今すぐ送る
+    func reschedule(_ message: Message, to due: Date?) {
+        if let due { message.sentAt = due }
+        enqueue(Op(t: "due", id: message.id, due: Int((due ?? Date().addingTimeInterval(-1)).milliseconds)))
+    }
+
+    /// 同じ絵文字をもう一度選ぶと外れる
+    func react(_ message: Message, _ emoji: String) {
+        let new = message.reactions[myID] == emoji ? nil : emoji
+        message.reactions[myID] = new
+        enqueue(Op(t: "react", id: message.id, emoji: new))
+    }
+
+    func setPinned(_ message: Message, _ value: Bool) {
+        message.isPinned = value
+        enqueue(Op(t: "pin", id: message.id, value: value))
+    }
+
+    func setLater(_ message: Message, _ value: Bool) {
+        message.laterBy = value ? myID : nil
+        enqueue(Op(t: "later", id: message.id, value: value))
+    }
+
+    /// 自分の画面からだけ消す
+    func hide(_ messages: [Message]) { drop(messages, "hide") }
+
+    func unsend(_ message: Message) { drop([message], "unsend") }
+
+    private func drop(_ messages: [Message], _ type: String) {
+        let rooms = Set(messages.map(\.roomID))
+        for message in messages {
+            let id = message.id, isWaiting = message.isWaiting
+            context.delete(message)
+            // まだ送っていないものは、送るのをやめるだけでよい
+            if let index = state.outbox.firstIndex(where: { $0.id == id && $0.t == "send" }), !inFlight.contains(state.outbox[index].op) {
+                state.outbox.remove(at: index)
+            } else {
+                enqueue(Op(t: isWaiting ? "unsend" : type, id: id))
+            }
+        }
+        try? context.save()
+        store()
+        rooms.forEach(touch)
+    }
+
+    private func touch(_ id: String) {
+        try? context.save()
+        if let room = room(id) { try? refresh(room) }
+    }
+
+    /// 下から数えて何番目か。離れたメッセージへ飛ぶときに、そこまで読み込む
+    func depth(of message: Message) -> Int {
+        let room = message.roomID, seq = message.seq
+        return (try? context.fetchCount(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == room && $0.seq >= seq }))) ?? 0
+    }
+
+    /// ルームの中から、当てはまるものを新しい順に
+    func lines(in room: Room, _ matches: (Message) -> Bool) -> [Line] {
+        let id = room.id
+        let all = (try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id },
+                                                               sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)]))) ?? []
+        return all.filter(matches).map(Line.init)
+    }
+
+    // MARK: スタンプと記念日
+
+    func addSticker(_ png: Data) {
+        let key = UUID().uuidString, id = UUID().uuidString
+        Files.keep(png, key)
+        state.stickers[id] = StickerItem(id: id, key: key, at: Date().milliseconds)
+        withAnimation { publish() }
+        enqueue(Op(t: "sticker", id: id, key: key, upload: key))
+    }
+
+    func deleteSticker(_ sticker: StickerItem) {
+        state.stickers[sticker.id] = nil
+        withAnimation { publish() }
+        enqueue(Op(t: "sticker.delete", id: sticker.id))
+    }
+
+    func save(_ date: Anniversary) {
+        state.dates[date.id] = date
+        withAnimation { publish() }
+        enqueue(Op(t: "date", id: date.id, name: date.name, icon: date.icon, tint: date.tint, day: date.day, yearly: date.yearly))
+    }
+
+    func delete(_ date: Anniversary) {
+        state.dates[date.id] = nil
+        withAnimation { publish() }
+        enqueue(Op(t: "date.delete", id: date.id))
     }
 
     /// 届いているところまでを既読にする
@@ -302,6 +431,7 @@ final class Store {
         do {
             while try await exchange() {}
             if problem != nil { problem = nil }
+            upload()
         } catch Problem.notMember {
             guard isOn else { return }
             close()
@@ -316,23 +446,98 @@ final class Store {
         struct RoomRow: Decodable { let id: String, name: String, icon: String, tint: String, locked: Bool, created: Double, deleted: Bool }
         struct Pref: Decodable { let room: String, pinned: Bool, hidden: Bool, muted: Bool, read: Int }
         struct Read: Decodable { let room: String, read: Int }
-        struct MessageRow: Decodable { let id: String, room: String, author: String, seq: Int, sent: Double, text: String }
+        struct MessageRow: Decodable {
+            let id: String, room: String, author: String, seq: Int, sent: Double, text: String, kind: String
+            let data: MessageData?, reply: String?, reactions: [String: String], later: String?, due: Double?
+            let edited: Bool, pinned: Bool, gone: Bool
+        }
+        struct StickerRow: Decodable { let id: String, key: String, at: Double, deleted: Bool }
+        struct DateRow: Decodable { let id: String, name: String, icon: String, tint: String, day: String, yearly: Bool, deleted: Bool }
 
         let rev: Int, more: Bool, invite: String?
         let members: [Person], rooms: [RoomRow], prefs: [Pref], reads: [Read], messages: [MessageRow]
+        let stickers: [StickerRow], dates: [DateRow]
+        /// 受け付けられなかった操作
+        let refused: [String]
     }
 
     /// 1回分のやり取り。まだ続きがあれば true
     private func exchange() async throws -> Bool {
         struct Body: Encodable { let since: Int, ops: [Op] }
-        let now = account, ops = Array(state.outbox.prefix(50))
+        // ファイルを先に送るものは、送り終わるまで待たせる。ほかのものは先に行く
+        let now = account, ops = Array(state.outbox.filter { $0.upload == nil }.prefix(50))
+        inFlight = Set(ops.map(\.op))
+        defer { inFlight = [] }
         let reply: Reply = try await call("POST", "sync", body: Body(since: state.rev, ops: ops))
         guard now == account else { return false }
-        state.outbox.removeFirst(ops.count)
+        let refused = ops.filter { reply.refused.contains($0.op) }
+        state.outbox.removeAll { inFlight.contains($0.op) }
+        if refused.contains(where: { $0.t == "unsend" }) { notice = "相手が反応したあとなので、取り消せませんでした。" }
+        // 手元の見た目だけが先に変わっているので、はじめから取り直してそろえる
+        if !refused.isEmpty, state.rev > 0 {
+            state.rev = 0
+            store()
+            return true
+        }
+        let hasMore = state.outbox.contains { $0.upload == nil }
         // 返事を待つあいだに手元で変えたものは、次のやり取りの返事で反映する
-        if state.outbox.isEmpty || reply.more { try apply(reply) }
+        if !hasMore || reply.more { try apply(reply) }
         store()
-        return reply.more || !state.outbox.isEmpty
+        return reply.more || hasMore
+    }
+
+    /// ためてあるファイルを1つずつ送る。つながらなければ、次に sync できたときにまた試す
+    private func upload() {
+        guard uploading == nil, state.outbox.contains(where: { $0.upload != nil }) else { return }
+        uploading = Task {
+            var isSent = false
+            while let op = state.outbox.first(where: { $0.upload != nil }), let key = op.upload {
+                do {
+                    try await put(key, type: op.kind == MessageKind.image.rawValue ? "image/jpeg" : op.t == "sticker" ? "image/png" : "application/octet-stream")
+                    if let index = state.outbox.firstIndex(where: { $0.op == op.op }) { state.outbox[index].upload = nil }
+                    Files.settle(key)
+                    isSent = true
+                } catch Problem.refused(let text) {
+                    // 大きすぎるなど、やり直しても送れないもの
+                    state.outbox.removeAll { $0.op == op.op }
+                    if op.t == "sticker", let id = op.id { state.stickers[id] = nil }
+                    if op.t == "send", let id = op.id, let message = message(id) {
+                        let room = message.roomID
+                        withAnimation { context.delete(message) }
+                        touch(room)
+                    }
+                    publish()
+                    notice = text
+                } catch { break }
+                store()
+            }
+            uploading = nil
+            if isSent { await sync() }
+        }
+    }
+
+    private func put(_ key: String, type: String) async throws {
+        guard let account, let data = Files.pending(key) else { throw Problem.refused("ファイルが見つかりませんでした。") }
+        guard data.count <= Files.limit else { throw Problem.refused("30MBより大きいファイルは送れません。") }
+        var request = URLRequest(url: base.appending(path: "files/\(key)"), timeoutInterval: 300)
+        request.httpMethod = "PUT"
+        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
+        let (_, response) = try await URLSession.shared.upload(for: request, from: data)
+        switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200: return
+        case 413: throw Problem.refused("30MBより大きいファイルは送れません。")
+        case 507: throw Problem.refused("保存場所がいっぱいで、ファイルを送れませんでした。")
+        default: throw Problem.other("ファイルを送れませんでした。")
+        }
+    }
+
+    func download(_ key: String) async -> Data? {
+        guard let account, !isOffline else { return nil }
+        var request = URLRequest(url: base.appending(path: "files/\(key)"), timeoutInterval: 120)
+        request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
+        guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
     }
 
     private func apply(_ reply: Reply) throws {
@@ -340,6 +545,10 @@ final class Store {
             for person in reply.members { state.people[person.id] = person }
             for read in reply.reads { state.reads[read.room] = read.read }
             state.invite = reply.invite
+            for row in reply.stickers { state.stickers[row.id] = row.deleted ? nil : StickerItem(id: row.id, key: row.key, at: row.at) }
+            for row in reply.dates {
+                state.dates[row.id] = row.deleted ? nil : Anniversary(id: row.id, name: row.name, icon: row.icon, tint: row.tint, day: row.day, yearly: row.yearly)
+            }
 
             var rooms = Dictionary(try context.fetch(FetchDescriptor<Room>()).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
             var touched: Set<String> = []
@@ -368,14 +577,21 @@ final class Store {
                 let known = Dictionary(try context.fetch(FetchDescriptor<Message>(predicate: #Predicate { ids.contains($0.id) })).map { ($0.id, $0) },
                                        uniquingKeysWith: { a, _ in a })
                 for row in reply.messages where rooms[row.room] != nil {
-                    let sent = Date(milliseconds: row.sent)
-                    if let message = known[row.id] {
-                        message.seq = row.seq
-                        message.sentAt = sent
-                    } else {
-                        context.insert(Message(id: row.id, roomID: row.room, authorID: row.author, text: row.text, sentAt: sent, seq: row.seq))
-                    }
                     touched.insert(row.room)
+                    if row.gone {
+                        if let message = known[row.id] { context.delete(message) }
+                        continue
+                    }
+                    let message = known[row.id] ?? Message(id: row.id, roomID: row.room, authorID: row.author, kind: MessageKind(rawValue: row.kind) ?? .text, data: row.data)
+                    message.text = row.text
+                    message.seq = row.due == nil ? row.seq : Message.scheduled
+                    message.sentAt = Date(milliseconds: row.due ?? row.sent)
+                    message.replyID = row.reply
+                    message.isEdited = row.edited
+                    message.isPinned = row.pinned
+                    message.laterBy = row.later
+                    message.reactions = row.reactions
+                    if known[row.id] == nil { context.insert(message) }
                 }
             }
 
@@ -398,11 +614,11 @@ final class Store {
 
     /// 一覧に出す、最後のメッセージと未読の数を数え直す
     private func refresh(_ room: Room) throws {
-        let id = room.id, mine = myID, read = room.readSeq
-        var last = FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id }, sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)])
+        let id = room.id, mine = myID, read = room.readSeq, scheduled = Message.scheduled
+        var last = FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.seq < scheduled }, sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)])
         last.fetchLimit = 1
         let message = try context.fetch(last).first
-        room.lastText = message?.text
+        room.lastText = message?.summary
         room.updatedAt = message?.sentAt ?? room.createdAt
         room.unread = try context.fetchCount(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.authorID != mine && $0.seq > read }))
     }
@@ -473,12 +689,12 @@ final class Store {
     // MARK: 通信
 
     enum Problem: LocalizedError {
-        case notMember, other(String)
+        case notMember, other(String), refused(String)
 
         var errorDescription: String? {
             switch self {
             case .notMember: "紐付けが切れています。"
-            case .other(let text): text
+            case .other(let text), .refused(let text): text
             }
         }
     }
@@ -514,10 +730,11 @@ final class Store {
 
     #if DEBUG
     /// 見本データを入れる。通信はしない
-    func demo(_ people: [Person], reads: [String: Int], invite: String? = nil) {
+    func demo(_ people: [Person], reads: [String: Int], dates: [Anniversary]) {
         account = Account(token: "DEMO22.0", me: "1")
         isOffline = true
-        state = Saved(people: Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) }), invite: invite, reads: reads)
+        state = Saved(people: Dictionary(uniqueKeysWithValues: people.map { ($0.id, $0) }), reads: reads,
+                      dates: Dictionary(uniqueKeysWithValues: dates.map { ($0.id, $0) }))
         publish()
         isOn = true
     }

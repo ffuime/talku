@@ -1,0 +1,160 @@
+import SwiftUI
+
+/// 開いているルームの、画面の状態。入力、返信や編集、選択など
+@MainActor @Observable
+final class Talk {
+    enum Mode: Equatable {
+        case reply(Line), edit(Line)
+
+        var line: Line {
+            switch self {
+            case .reply(let line), .edit(let line): line
+            }
+        }
+        var isEditing: Bool { if case .edit = self { true } else { false } }
+    }
+
+    enum Sheet: Identifiable {
+        case emoji(Line), tree(String), schedule(Line?), pins, laters, search, place
+
+        var id: String {
+            switch self {
+            case .emoji(let line): "emoji \(line.id)"
+            case .tree(let id): "tree \(id)"
+            case .schedule(let line): "schedule \(line?.id ?? "")"
+            case .pins: "pins"
+            case .laters: "laters"
+            case .search: "search"
+            case .place: "place"
+            }
+        }
+    }
+
+    let room: Room
+    var text = ""
+    private(set) var mode: Mode?
+    var selection: Set<String>?
+    var sheet: Sheet?
+    /// 飛ぶ先のメッセージ。着いたら nil に戻る
+    var jump: String?
+    /// 飛んだ先で、一瞬だけ色を付ける
+    var flash: String?
+    /// 大きく開いている写真やファイル
+    var preview: URL?
+    var isStamping = false
+    /// 増えるたびに、入力欄へ移る
+    private(set) var focus = 0
+    @ObservationIgnored private var draft = ""
+    private var store: Store { Store.shared }
+
+    init(room: Room) { self.room = room }
+
+    var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func set(_ mode: Mode?) { withAnimation(.snappy(duration: 0.25)) { self.mode = mode } }
+
+    func reply(to line: Line) {
+        if mode?.isEditing == true { text = draft }
+        set(.reply(line))
+        focus += 1
+    }
+
+    func edit(_ line: Line) {
+        if mode?.isEditing != true { draft = text }
+        set(.edit(line))
+        text = line.text
+        focus += 1
+    }
+
+    func cancelMode() {
+        if mode?.isEditing == true { text = draft }
+        set(nil)
+    }
+
+    /// 入力した文字を送る。編集中なら書き換える
+    func send(_ way: Store.Way = .init()) {
+        let text = String(cleanText.prefix(4000))
+        guard !text.isEmpty else { return }
+        if case .edit(let line) = mode {
+            if let message = store.message(line.id) { withAnimation { store.edit(message, text: text) } }
+            cancelMode()
+            return
+        }
+        post(text: text, way: way)
+        self.text = ""
+    }
+
+    func post(_ kind: MessageKind = .text, text: String = "", data: MessageData? = nil, file: Data? = nil, way: Store.Way = .init()) {
+        var way = way
+        if case .reply(let line) = mode {
+            way.reply = line.id
+            set(nil)
+        }
+        withAnimation { store.send(kind, text: text, data: data, file: file, to: room, way: way) }
+    }
+
+    func post(photo raw: Data) async {
+        guard let photo = await Files.photo(raw) else {
+            store.notice = "写真を読み込めませんでした。"
+            return
+        }
+        post(.image, data: MessageData(key: UUID().uuidString, width: photo.size.width, height: photo.size.height), file: photo.data)
+    }
+
+    func post(fileAt url: URL) {
+        let isScoped = url.startAccessingSecurityScopedResource()
+        defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+        guard size <= Files.limit else {
+            store.notice = "30MBより大きいファイルは送れません。"
+            return
+        }
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else {
+            store.notice = "ファイルを読み込めませんでした。"
+            return
+        }
+        post(.file, data: MessageData(key: UUID().uuidString, name: String(url.lastPathComponent.suffix(200)), size: data.count), file: data)
+    }
+
+    // MARK: メッセージへの操作
+
+    func toggle(_ line: Line) {
+        if selection?.remove(line.id) == nil { selection?.insert(line.id) }
+    }
+
+    func react(_ line: Line, _ emoji: String) { change(line) { store.react($0, emoji) } }
+    func setPinned(_ line: Line, _ value: Bool) { change(line) { store.setPinned($0, value) } }
+    func setLater(_ line: Line, _ value: Bool) { change(line) { store.setLater($0, value) } }
+    func unsend(_ line: Line) {
+        if mode?.line.id == line.id { cancelMode() }
+        change(line) { store.unsend($0) }
+    }
+
+    func hide(_ ids: Set<String>) {
+        if let mode, ids.contains(mode.line.id) { cancelMode() }
+        withAnimation { store.hide(ids.compactMap(store.message)) }
+    }
+
+    private func change(_ line: Line, _ action: (Message) -> Void) {
+        guard let message = store.message(line.id) else { return }
+        withAnimation(.snappy) { action(message) }
+    }
+
+    /// 写真やファイルを大きく開く。開く画面のために、名前を付けて写しを作る
+    func open(_ line: Line) {
+        Task {
+            guard let key = line.data.key, let url = await Files.load(key) else {
+                store.notice = "ファイルを取り出せませんでした。"
+                return
+            }
+            let name = (line.data.name ?? "写真.jpg").replacingOccurrences(of: "/", with: "-")
+            let folder = URL.temporaryDirectory.appending(path: "preview-\(key)", directoryHint: .isDirectory)
+            let copy = folder.appending(path: name)
+            if !FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)) {
+                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? FileManager.default.copyItem(at: url, to: copy)
+            }
+            preview = copy
+        }
+    }
+}

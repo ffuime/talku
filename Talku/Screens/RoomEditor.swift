@@ -27,26 +27,14 @@ struct RoomEditor: View {
                 Section {
                     HStack(spacing: 14) {
                         RoomIcon(icon: icon, tint: tint, size: 52)
-                        TextField("ルームの名前", text: $name).font(.title3.weight(.semibold))
+                        TextField("ルームの名前", text: $name).font(.ui(.title3, .semibold))
                     }
                     Toggle(isOn: $isLocked) { RowLabel(title: "ロック", icon: "lock-4") }
                 }
                 Section("カラー") { TintGrid(selection: $tint) }
-                Section("アイコン") {
-                    HStack(spacing: 10) {
-                        QIcon(name: "search", size: 20).foregroundStyle(.secondary)
-                        TextField("アイコンを検索", text: $search).autocorrectionDisabled().submitLabel(.search)
-                    }
-                    let icons = IconCatalog.search(search)
-                    if icons.isEmpty {
-                        Text("見つかりませんでした").foregroundStyle(.secondary)
-                    } else {
-                        IconGrid(icons: icons, style: .duotone, tint: tint, selection: $icon)
-                            .frame(minHeight: search.isEmpty ? nil : 320, alignment: .top)
-                            .listRowSeparator(.hidden, edges: .bottom)
-                    }
-                }
+                Section("アイコン") { IconSearchGrid(search: $search, tint: tint, selection: $icon) }
             }
+            .formLook()
             .tint(Color.brand)
             .navigationTitle(room == nil ? "新規ルームを作成" : "編集")
             .navigationBarTitleDisplayMode(.inline)

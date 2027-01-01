@@ -3,7 +3,9 @@ import SwiftUI
 
 struct SettingsScreen: View {
     private let store = Store.shared
+    private let look = Look.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var scheme
     @Query(filter: #Predicate<Room> { $0.isHidden }) private var hidden: [Room]
     @State private var isInviting = false
     @State private var isRenewing = false
@@ -17,7 +19,7 @@ struct SettingsScreen: View {
                     NavigationLink { ProfileScreen() } label: {
                         HStack(spacing: 12) {
                             Face(person: store.me, size: 44)
-                            Text(store.me?.name ?? "").font(.headline)
+                            Text(store.me?.name ?? "").font(.ui(.headline))
                         }
                     }
                 }
@@ -26,12 +28,21 @@ struct SettingsScreen: View {
                     if let partner = store.partner {
                         HStack(spacing: 12) {
                             Face(person: partner, size: 44)
-                            Text(partner.name).font(.headline)
+                            Text(partner.name).font(.ui(.headline))
                         }
                         Button { isRenewing = true } label: { RowLabel(title: "招待し直す", icon: "refresh") }
                     } else {
                         Button { isInviting = true } label: { RowLabel(title: "招待する", icon: "user-plus") }
                         Button(role: .destructive) { isCancelling = true } label: { Text("招待をやめる").foregroundStyle(.red) }
+                    }
+                }
+
+                Section("見た目") {
+                    NavigationLink { ThemeScreen() } label: {
+                        LabeledContent { Text(scheme == .dark ? look.dark.name : look.light.name) } label: { RowLabel(title: "テーマ", icon: "palette") }
+                    }
+                    NavigationLink { FontScreen() } label: {
+                        LabeledContent { Text(look.font.title) } label: { RowLabel(title: "フォント", icon: "text") }
                     }
                 }
 
@@ -53,9 +64,10 @@ struct SettingsScreen: View {
                     if let url = URL(string: "https://ffui.me/qicons/") {
                         Link(destination: url) { LabeledContent("アイコン") { Text(verbatim: "Qicons") } }.foregroundStyle(Color.primary)
                     }
-                    if let problem = store.problem { Text(problem).font(.footnote).foregroundStyle(.red) }
+                    if let problem = store.problem { Text(problem).font(.ui(.footnote)).foregroundStyle(.red) }
                 }
             }
+            .formLook()
             .tint(Color.brand)
             .navigationTitle("設定")
             .navigationBarTitleDisplayMode(.inline)
@@ -111,6 +123,7 @@ struct ProfileScreen: View {
                 Section("カラー") { TintGrid(selection: $draft.tint) }
             }
         }
+        .formLook()
         .tint(Color.brand)
         .navigationTitle("アカウント")
         .navigationBarTitleDisplayMode(.inline)
@@ -169,6 +182,7 @@ struct BarkScreen: View {
                 }
             }
         }
+        .formLook()
         .tint(Color.brand)
         .navigationTitle("Bark")
         .navigationBarTitleDisplayMode(.inline)
@@ -197,7 +211,7 @@ struct ScreenTimeScreen: View {
                 ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
                     HStack(spacing: 14) {
                         Text("\(index + 1)")
-                            .font(.subheadline.weight(.bold))
+                            .font(.ui(.subheadline, .bold))
                             .foregroundStyle(.white)
                             .frame(width: 28, height: 28)
                             .background(Color.brandFill, in: .circle)
@@ -208,6 +222,7 @@ struct ScreenTimeScreen: View {
                 Text("スクリーンタイムのパスコードがあるときは、設定した人に入れてもらってください。")
             }
         }
+        .formLook()
         .navigationTitle("スクリーンタイム")
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -220,12 +235,13 @@ struct HiddenRoomsScreen: View {
         List(rooms) { room in
             HStack(spacing: 12) {
                 RoomIcon(icon: room.icon, tint: room.tint, size: 40)
-                Text(room.name).font(.headline).lineLimit(1)
+                Text(room.name).font(.ui(.headline)).lineLimit(1)
                 Spacer()
                 TextButton("表示する") { withAnimation { Store.shared.setHidden([room], false) } }
             }
         }
         .overlay { if rooms.isEmpty { ContentUnavailableView { Text("非表示のルームはありません") } } }
+        .formLook()
         .tint(Color.brand)
         .navigationTitle("非表示のルーム")
         .navigationBarTitleDisplayMode(.inline)

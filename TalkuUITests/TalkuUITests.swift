@@ -115,6 +115,128 @@ final class TalkuUITests: XCTestCase {
         shot("26-locked-room")
     }
 
+    private func menu(_ element: XCUIElement) { element.press(forDuration: 1.1) }
+
+    /// 返信、編集、リアクション、スタンプ、送信予約、検索
+    func testTalk() {
+        launch()
+        XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
+        row("旅行の計画").tap()
+        let field = app.descendants(matching: .any)["message-text"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        shot("50-kinds")
+        app.swipeDown()
+        shot("51-kinds-above")
+
+        menu(text("2日目に行こう"))
+        XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
+        shot("52-menu-mine")
+        app.buttons["編集"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["編集をやめる"].waitForExistence(timeout: 5))
+        shot("53-editing")
+        app.buttons["編集をやめる"].firstMatch.tap()
+
+        // 左へ払って返信
+        let wish = text("ここ行きたい")
+        drag(wish, from: 0.9, to: -0.2)
+        XCTAssertTrue(app.buttons["返信をやめる"].waitForExistence(timeout: 5))
+        field.typeText("ok")
+        shot("54-replying")
+        app.buttons["送信"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["返信をやめる"].waitForNonExistence(timeout: 5))
+        shot("55-replied")
+
+        // キーボードの代わりにスタンプ
+        app.buttons["スタンプ"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["スタンプを追加"].waitForExistence(timeout: 5))
+        shot("56-stickers")
+        app.buttons["ハート"].firstMatch.tap()
+        shot("57-sticker-sent")
+
+        // 送信ボタンの長押しで送信予約
+        field.tap()
+        field.typeText("later")
+        menu(app.buttons["送信"].firstMatch)
+        XCTAssertTrue(app.buttons["送信予約"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["内容を隠して送信"].exists)
+        shot("58-ways")
+        app.buttons["送信予約"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["予約"].waitForExistence(timeout: 5))
+        shot("59-schedule")
+        app.buttons["予約"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["予約"].waitForNonExistence(timeout: 5))
+        shot("60-scheduled")
+
+        app.buttons["検索"].firstMatch.tap()
+        let search = app.textFields["メッセージを検索"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("ok")
+        shot("61-search")
+        app.buttons["閉じる"].firstMatch.tap()
+
+        app.buttons["その他"].firstMatch.tap()
+        shot("62-more")
+        app.buttons["ピン留め"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
+        shot("63-pins")
+        // 一覧から押すと、その場所へ飛ぶ
+        app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).firstMatch.tap()
+        Thread.sleep(forTimeInterval: 1)
+        shot("64-jumped")
+        menu(text("ここ行きたい"))
+        XCTAssertTrue(app.buttons["返信"].waitForExistence(timeout: 5))
+        shot("65-menu-partner")
+        app.buttons["返信"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["返信ツリー"].waitForExistence(timeout: 5))
+        shot("66-menu-reply")
+        app.buttons["返信ツリー"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
+        shot("67-tree")
+    }
+
+    /// 記念日、テーマ、フォント
+    func testDatesAndLook() {
+        launch()
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+        app.buttons["記念日"].firstMatch.tap()
+        XCTAssertTrue(text("心の誕生日").waitForExistence(timeout: 5))
+        shot("70-dates")
+        app.buttons["追加"].firstMatch.tap()
+        let name = app.textFields["記念日の名前"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("party")
+        shot("71-date-editor")
+        app.buttons["保存"].firstMatch.tap()
+        XCTAssertTrue(text("party").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
+        app.descendants(matching: .any)["start-day"].firstMatch.tap()
+        shot("72-start")
+        app.buttons["保存"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
+        app.buttons["閉じる"].firstMatch.tap()
+
+        app.buttons["設定"].firstMatch.tap()
+        XCTAssertTrue(text("テーマ").waitForExistence(timeout: 5))
+        text("テーマ").tap()
+        XCTAssertTrue(app.buttons["ヨザクラ"].waitForExistence(timeout: 5))
+        app.buttons["ヨザクラ"].tap()
+        app.buttons["ダーク"].firstMatch.tap()
+        shot("73-themes")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(text("フォント").waitForExistence(timeout: 5))
+        text("フォント").tap()
+        XCTAssertTrue(app.buttons["油性マジック"].waitForExistence(timeout: 5))
+        app.buttons["油性マジック"].tap()
+        shot("74-fonts")
+        app.navigationBars.buttons.firstMatch.tap()
+        app.buttons["閉じる"].firstMatch.tap()
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 5))
+        shot("75-home-dark")
+        row("旅行の計画").tap()
+        shot("76-room-dark")
+    }
+
     func testNoteAndStatus() {
         launch()
         let note = app.descendants(matching: .any)["my-note"].firstMatch
@@ -122,6 +244,13 @@ final class TalkuUITests: XCTestCase {
         note.tap()
         XCTAssertTrue(app.buttons["つぶやく"].waitForExistence(timeout: 5))
         shot("30-note")
+        // 吹き出しを長押しすると、絵文字を選べる
+        app.descendants(matching: .any)["note-text"].firstMatch.press(forDuration: 1)
+        XCTAssertTrue(app.buttons["😀"].waitForExistence(timeout: 5))
+        shot("30-note-emoji")
+        app.buttons["😀"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["つぶやく"].waitForExistence(timeout: 5))
+        shot("30-note-picked")
         app.buttons["つぶやきを消す"].firstMatch.tap()
         XCTAssertTrue(app.buttons["つぶやきを消す"].waitForNonExistence(timeout: 5))
         shot("31-note-empty")

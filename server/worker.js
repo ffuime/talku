@@ -1,7 +1,13 @@
 // Talku のサーバー。カップル1組につき Couple を1つ使い、トークの保存・配信と、Barkへの通知を受け持つ
 import { DurableObject } from 'cloudflare:workers'
 
-const LIMIT = { couples: 100, body: 1_000_000, ops: 50, text: 4000, rooms: 200, photo: 200_000, page: 500 }
+const LIMIT = {
+  couples: 100, body: 1_000_000, ops: 50, text: 4000, rooms: 200, photo: 200_000, page: 500, scheduled: 100, stickers: 300, dates: 200,
+  // R2を使わないあいだは Durable Object に置く。1つに1GB、無料枠の全体で5GBまでなので、その手前で止める
+  file: 30_000_000, couple: { r2: 4_000_000_000, inside: 800_000_000 }, total: { r2: 9_000_000_000, inside: 4_000_000_000 },
+}
+const CHUNK = 1_500_000, DAY = 86_400_000, JST = 9 * 3_600_000
+const KINDS = { text: null, image: '写真を送信しました', file: 'ファイルを送信しました', voice: 'ボイスメッセージを送信しました', location: '場所を送信しました', sticker: 'スタンプを送信しました' }
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
 const NAME = /^[2-9A-HJ-NP-Z]{6}$/
 const INVITE = /^[2-9A-HJ-NP-Z]{12}$/
@@ -16,7 +22,19 @@ const STATUS = {
   free: ['ひまになりました', 'ひまではなくなりました'],
   other: null,
 }
+/** 日本の日付 (2027-01-01) */
+const today = (at = Date.now()) => new Date(at + JST).toISOString().slice(0, 10)
+/** 次の朝9時(日本時間) */
+const nextMorning = at => { const nine = Date.parse(`${today(at)}T00:00:00Z`); return nine > at ? nine : nine + DAY }
+const dayNumber = day => Date.parse(`${day}T00:00:00Z`) / DAY
+const isDay = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(value) && !Number.isNaN(dayNumber(value)) && new Date(dayNumber(value) * DAY).toISOString().slice(0, 10) === value
+/** 毎年の繰り返し。うるう日は、ない年には2月28日にする */
+const isSameDay = (day, now) => day.slice(5) === now.slice(5) || (day.slice(5) === '02-29' && now.slice(5) === '02-28' && !isDay(`${now.slice(0, 4)}-02-29`))
+
 const statusText = ({ kind, label }, end) => kind === 'other' ? `${label}を${end ? '終えました' : '始めました'}` : STATUS[kind][end ? 1 : 0]
+
+/** 通知に出す中身 */
+const summary = m => m.kind === 'text' ? (m.text.length > 300 ? `${m.text.slice(0, 300)}…` : m.text) : KINDS[m.kind]
 
 class Refusal extends Error {
   constructor(status, error) { super(error); this.status = status }
@@ -58,6 +76,14 @@ export class Registry extends DurableObject {
     const all = await this.ctx.storage.get('names') ?? []
     await this.ctx.storage.put('names', all.filter(n => n !== name))
   }
+
+  /** ファイルの合計。足すときに上限を超えるなら false。減らすときは負の数を渡す */
+  async use(bytes, limit) {
+    const now = await this.ctx.storage.get('bytes') ?? 0
+    if (bytes > 0 && now + bytes > limit) return false
+    await this.ctx.storage.put('bytes', Math.max(0, now + bytes))
+    return true
+  }
 }
 
 export class Couple extends DurableObject {
@@ -67,6 +93,37 @@ export class Couple extends DurableObject {
     // 存在しない名前で呼ばれただけのときは、何も書き込まない
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
     this.exists = this.sql.exec("SELECT 1 FROM sqlite_master WHERE name = 'members'").toArray().length > 0
+    if (this.exists) this.schema()
+  }
+
+  schema() {
+    this.sql.exec(`
+      CREATE TABLE IF NOT EXISTS info (name TEXT NOT NULL, pin TEXT, seat TEXT, rev INTEGER NOT NULL, created INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, token TEXT NOT NULL, rev INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, tint TEXT NOT NULL,
+        photo TEXT, photo_hash TEXT, bark TEXT, note TEXT, status TEXT) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS rooms (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, tint TEXT NOT NULL,
+        locked INTEGER NOT NULL, created INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS prefs (room TEXT NOT NULL, member TEXT NOT NULL, rev INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
+        muted INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room, member)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL, rev INTEGER NOT NULL,
+        sent INTEGER NOT NULL, text TEXT NOT NULL) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS messages_rev ON messages (rev);
+      CREATE INDEX IF NOT EXISTS messages_room ON messages (room, seq);
+      CREATE TABLE IF NOT EXISTS ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS pushed (member TEXT NOT NULL, room TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (member, room, id)) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS files (key TEXT PRIMARY KEY, size INTEGER NOT NULL, type TEXT NOT NULL, place TEXT NOT NULL, at INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS chunks (key TEXT NOT NULL, n INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY (key, n));
+      CREATE TABLE IF NOT EXISTS stickers (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS dates (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, tint TEXT NOT NULL, day TEXT NOT NULL,
+        yearly INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+      CREATE TABLE IF NOT EXISTS marks (k TEXT PRIMARY KEY, v INTEGER NOT NULL) WITHOUT ROWID;`)
+    // あとから足した列
+    const has = new Set(this.rows("SELECT name FROM pragma_table_info('messages')").map(c => c.name))
+    for (const [name, type] of Object.entries({
+      kind: "TEXT NOT NULL DEFAULT 'text'", data: 'TEXT', reply: 'TEXT', edited: 'INTEGER NOT NULL DEFAULT 0', reactions: 'TEXT', pinned: 'INTEGER NOT NULL DEFAULT 0',
+      later: 'TEXT', silent: 'INTEGER NOT NULL DEFAULT 0', hidden: 'INTEGER NOT NULL DEFAULT 0', due: 'INTEGER', gone: 'INTEGER NOT NULL DEFAULT 0', hid: "TEXT NOT NULL DEFAULT ''",
+    })) if (!has.has(name)) this.sql.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`)
+    this.sql.exec('CREATE INDEX IF NOT EXISTS messages_due ON messages (due) WHERE due IS NOT NULL')
   }
 
   rows(query, ...values) { return this.sql.exec(query, ...values).toArray() }
@@ -81,20 +138,7 @@ export class Couple extends DurableObject {
     const pin = random(6), token = hex(crypto.getRandomValues(new Uint8Array(32))), hash = await digest(token), now = Date.now()
     const photo = await this.photoHash(me.photo)
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec(`
-        CREATE TABLE info (name TEXT NOT NULL, pin TEXT, seat TEXT, rev INTEGER NOT NULL, created INTEGER NOT NULL);
-        CREATE TABLE members (id TEXT PRIMARY KEY, token TEXT NOT NULL, rev INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, tint TEXT NOT NULL,
-          photo TEXT, photo_hash TEXT, bark TEXT, note TEXT, status TEXT) WITHOUT ROWID;
-        CREATE TABLE rooms (id TEXT PRIMARY KEY, rev INTEGER NOT NULL, name TEXT NOT NULL, icon TEXT NOT NULL, tint TEXT NOT NULL,
-          locked INTEGER NOT NULL, created INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
-        CREATE TABLE prefs (room TEXT NOT NULL, member TEXT NOT NULL, rev INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, hidden INTEGER NOT NULL DEFAULT 0,
-          muted INTEGER NOT NULL DEFAULT 0, read INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (room, member)) WITHOUT ROWID;
-        CREATE TABLE messages (id TEXT PRIMARY KEY, room TEXT NOT NULL, author TEXT NOT NULL, seq INTEGER NOT NULL, rev INTEGER NOT NULL,
-          sent INTEGER NOT NULL, text TEXT NOT NULL) WITHOUT ROWID;
-        CREATE INDEX messages_rev ON messages (rev);
-        CREATE INDEX messages_room ON messages (room, seq);
-        CREATE TABLE ops (id TEXT PRIMARY KEY, at INTEGER NOT NULL) WITHOUT ROWID;
-        CREATE TABLE pushed (member TEXT NOT NULL, room TEXT NOT NULL, id TEXT NOT NULL, PRIMARY KEY (member, room, id)) WITHOUT ROWID;`)
+      this.schema()
       this.sql.exec('INSERT INTO info VALUES (?, ?, ?, 1, ?)', name, pin, '2', now)
       this.seat('1', hash, me, photo, 1)
       const rooms = [['メイン', 'message-heart', 'brand', 0], ['ちょいメモ', 'sticky-note', 'amber', 0], ['ヒミツのこと', 'key', 'rose', 1]]
@@ -140,7 +184,9 @@ export class Couple extends DurableObject {
     if (this.rows('SELECT 1 FROM members').length > 1) throw new Refusal(409, 'paired')
     const { name } = this.info
     this.ctx.getWebSockets().forEach(ws => ws.close(4001, 'closed'))
+    await this.dropFiles(this.rows('SELECT key FROM files').map(f => f.key))
     this.exists = false
+    await this.ctx.storage.deleteAlarm()
     await this.ctx.storage.deleteAll()
     await this.env.REGISTRY.get(this.env.REGISTRY.idFromName('all')).release(name)
     return {}
@@ -176,6 +222,7 @@ export class Couple extends DurableObject {
     const me = this.first('SELECT id FROM members WHERE token = ?', hash)?.id
     if (!me) throw new Refusal(401, 'not_member')
     if (method === 'POST' && first === 'sync') return json(await this.sync(me, await read(request)))
+    if (first === 'files' && UUID.test(second ?? '')) return method === 'PUT' ? json(await this.putFile(second, request)) : this.getFile(second)
     if (method === 'GET' && first === 'socket') return this.socket(request, me)
     if (method === 'POST' && first === 'bark') return json(await this.setBark(me, await read(request)))
     if (method === 'POST' && first === 'invite') return json(this.invite(me))
@@ -194,7 +241,7 @@ export class Couple extends DurableObject {
   /** 手元の操作を受け取り、前回から変わったものを返す */
   async sync(me, { since, ops = [] }) {
     need(Number.isInteger(since) && since >= 0 && Array.isArray(ops) && ops.length <= LIMIT.ops)
-    const before = this.info.rev, pushes = [], refused = []
+    const before = this.info.rev, pushes = [], refused = [], dropped = []
     for (const op of ops) {
       need(op && isText(op.op, 36) && UUID.test(op.op))
       // 返事が届かずに送り直されたものは、もう一度行わない
@@ -202,7 +249,7 @@ export class Couple extends DurableObject {
       const photo = op.t === 'profile' ? await this.photoHash(op.photo) : null
       try {
         this.ctx.storage.transactionSync(() => {
-          this.apply(me, op, pushes, photo)
+          this.apply(me, op, pushes, photo, dropped)
           this.sql.exec('INSERT OR IGNORE INTO ops VALUES (?, ?)', op.op, Date.now())
         })
       } catch (error) {
@@ -212,18 +259,27 @@ export class Couple extends DurableObject {
     }
     if (ops.length) this.sql.exec('DELETE FROM ops WHERE at < ?', Date.now() - 30 * 86_400_000)
     if (this.info.rev !== before) this.broadcast(me)
+    if (ops.length) await this.schedule()
+    if (dropped.length) await this.dropFiles(dropped)
     if (pushes.length) this.ctx.waitUntil(this.notify(me, pushes))
     return { ...this.changes(me, since), refused }
   }
 
   changes(me, since) {
     const { rev, pin, name, seat } = this.info
-    const messages = this.rows('SELECT id, room, author, seq, rev, sent, text FROM messages WHERE rev > ? ORDER BY rev LIMIT ?', since, LIMIT.page + 1)
-    const more = messages.length > LIMIT.page
-    if (more) messages.pop()
-    const upto = more ? messages.at(-1).rev : rev
+    const rows = this.rows('SELECT * FROM messages WHERE rev > ? ORDER BY rev LIMIT ?', since, LIMIT.page + 1)
+    const more = rows.length > LIMIT.page
+    if (more) rows.pop()
+    const upto = more ? rows.at(-1).rev : rev
+    // 送信予約は、送られるまで相手に見せない
+    const messages = rows.filter(m => m.due === null || m.author === me).map(({ rev, hid, ...m }) => ({
+      ...m, data: JSON.parse(m.data), reactions: JSON.parse(m.reactions) ?? {}, edited: !!m.edited, pinned: !!m.pinned, silent: !!m.silent, hidden: !!m.hidden,
+      gone: !!m.gone || hid.includes(me),
+    }))
     return {
       rev: upto, more, messages,
+      stickers: this.rows('SELECT id, key, at, deleted FROM stickers WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, deleted: !!x.deleted })),
+      dates: this.rows('SELECT id, name, icon, tint, day, yearly, deleted FROM dates WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, yearly: !!x.yearly, deleted: !!x.deleted })),
       invite: pin && seat !== me ? name + pin : null,
       members: this.rows(`SELECT id, name, icon, tint, photo_hash AS photo, note, status, bark IS NOT NULL AS notifies FROM members WHERE rev > ? AND rev <= ?`, since, upto)
         .map(m => ({ ...m, note: JSON.parse(m.note), status: JSON.parse(m.status), notifies: !!m.notifies })),
@@ -235,7 +291,49 @@ export class Couple extends DurableObject {
     }
   }
 
-  apply(me, op, pushes, photo) {
+  /** 送るものの中身。種類ごとに、決まった欄だけを残す */
+  content(op) {
+    const kind = op.kind ?? 'text', d = op.data ?? {}
+    need(Object.hasOwn(KINDS, kind))
+    if (kind === 'text') {
+      need(isText(op.text, LIMIT.text) && op.text.trim())
+      return { kind, text: op.text, data: null }
+    }
+    const number = (value, max) => { need(typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max); return value }
+    if (kind === 'location') return { kind, text: '', data: { lat: number(d.lat, 90), lng: number(d.lng, 180), name: isText(d.name, 200) ? d.name : null } }
+    if (kind === 'sticker' && d.icon) {
+      need(isText(d.icon, 40) && isText(d.tint, 30))
+      return { kind, text: '', data: { icon: d.icon, tint: d.tint } }
+    }
+    const file = isText(d.key, 36) && this.first('SELECT key FROM files WHERE key = ?', d.key)
+    if (!file) throw new Refusal(404, 'no_file')
+    const data = { key: d.key }
+    if (kind === 'image' || kind === 'sticker') Object.assign(data, { width: number(d.width, 20_000), height: number(d.height, 20_000) })
+    if (kind === 'voice') data.seconds = number(d.seconds, 7200)
+    if (kind === 'file') {
+      need(isText(d.name, 200) && d.name)
+      Object.assign(data, { name: d.name, size: number(d.size, LIMIT.file) })
+    }
+    return { kind, text: '', data }
+  }
+
+  /** 送り手が取り消せるか。24時間以内で、そのあと相手が何も送らず、反応もしていないとき */
+  canUnsend(me, m) {
+    if (m.author !== me) return false
+    if (m.due !== null) return true
+    const reactions = JSON.parse(m.reactions) ?? {}
+    return Date.now() - m.sent < DAY && !m.later && !Object.keys(reactions).some(id => id !== me)
+      && !this.first('SELECT 1 FROM messages WHERE room = ? AND author != ? AND seq > ? AND gone = 0 AND due IS NULL LIMIT 1', m.room, me, m.seq)
+  }
+
+  apply(me, op, pushes, photo, dropped) {
+    const message = id => {
+      const found = isText(id, 36) && this.first('SELECT * FROM messages WHERE id = ? AND gone = 0', id)
+      // 相手の送信予約は、ないものとして扱う
+      if (!found || (found.due !== null && found.author !== me)) throw new Refusal(404, 'no_message')
+      return found
+    }
+    const change = (id, column, value) => this.sql.exec(`UPDATE messages SET ${column} = ?, rev = ? WHERE id = ?`, value, this.nextRev(), id)
     const room = id => {
       const found = isText(id, 36) && this.first('SELECT * FROM rooms WHERE id = ? AND deleted = 0', id)
       if (!found) throw new Refusal(404, 'no_room')
@@ -248,14 +346,90 @@ export class Couple extends DurableObject {
     }
     switch (op.t) {
       case 'send': {
-        need(isText(op.id, 36) && UUID.test(op.id) && isText(op.text, LIMIT.text) && op.text.trim())
-        room(op.room)
+        need(isText(op.id, 36) && UUID.test(op.id) && (op.reply == null || isText(op.reply, 36)))
+        const { locked } = room(op.room)
         if (this.first('SELECT 1 FROM messages WHERE id = ?', op.id)) return
+        const { kind, text, data } = this.content(op), now = Date.now(), due = op.due ?? null
+        if (due !== null) {
+          need(Number.isInteger(due) && due < now + 366 * DAY)
+          if (this.first('SELECT count(*) AS n FROM messages WHERE due IS NOT NULL').n >= LIMIT.scheduled) throw new Refusal(507, 'full')
+        }
         const rev = this.nextRev()
-        this.sql.exec('INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?, ?)', op.id, op.room, me, rev, rev, Date.now(), op.text)
-        pushes.push({ type: 'message', room: op.room, id: op.id, text: op.text })
+        this.sql.exec(`INSERT INTO messages (id, room, author, seq, rev, sent, text, kind, data, reply, silent, hidden, due) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          op.id, op.room, me, rev, rev, now, text, kind, data && JSON.stringify(data), op.reply ?? null, op.silent ? 1 : 0, op.hidden && !locked ? 1 : 0, due)
+        if (data?.key) this.sql.exec('UPDATE files SET used = 1 WHERE key = ?', data.key)
+        // 返信したら「あとで返信」は終わり
+        if (op.reply) this.sql.exec('UPDATE messages SET later = NULL, rev = ? WHERE id = ? AND later = ?', this.nextRev(), op.reply, me)
+        if (due === null) pushes.push({ type: 'message', id: op.id })
         return
       }
+      case 'edit': {
+        const m = message(op.id)
+        need(m.author === me && m.kind === 'text' && isText(op.text, LIMIT.text) && op.text.trim())
+        if (m.text === op.text) return
+        this.sql.exec('UPDATE messages SET text = ?, edited = ?, rev = ? WHERE id = ?', op.text, m.due === null ? 1 : 0, this.nextRev(), op.id)
+        return
+      }
+      case 'due': {
+        // 予約の時刻を変える。今すぐ送るときは、今より前の時刻にする
+        const m = message(op.id)
+        need(m.due !== null && Number.isInteger(op.due) && op.due < Date.now() + 366 * DAY)
+        change(op.id, 'due', op.due)
+        return
+      }
+      case 'react': {
+        const m = message(op.id), all = JSON.parse(m.reactions) ?? {}
+        need(m.due === null && (op.emoji == null || isText(op.emoji, 32)))
+        if (op.emoji) all[me] = op.emoji; else delete all[me]
+        change(op.id, 'reactions', JSON.stringify(all))
+        return
+      }
+      case 'pin': {
+        need(typeof op.value === 'boolean' && message(op.id).due === null)
+        change(op.id, 'pinned', op.value ? 1 : 0)
+        return
+      }
+      case 'later': {
+        need(typeof op.value === 'boolean' && message(op.id).author !== me)
+        change(op.id, 'later', op.value ? me : null)
+        return
+      }
+      case 'hide': {
+        const m = message(op.id)
+        if (!m.hid.includes(me)) change(op.id, 'hid', m.hid + me)
+        return
+      }
+      case 'unsend': {
+        const m = message(op.id)
+        if (!this.canUnsend(me, m)) throw new Refusal(409, 'too_late')
+        this.sql.exec("UPDATE messages SET gone = 1, due = NULL, text = '', data = NULL, reactions = NULL, pinned = 0, rev = ? WHERE id = ?", this.nextRev(), op.id)
+        this.forget(m, dropped)
+        pushes.push({ type: 'unsent', room: m.room, id: op.id })
+        return
+      }
+      case 'sticker': {
+        need(isText(op.id, 36) && UUID.test(op.id) && isText(op.key, 36))
+        if (!this.first('SELECT 1 FROM files WHERE key = ?', op.key)) throw new Refusal(404, 'no_file')
+        if (this.first('SELECT count(*) AS n FROM stickers WHERE deleted = 0').n >= LIMIT.stickers) throw new Refusal(507, 'full')
+        this.sql.exec('INSERT OR IGNORE INTO stickers (id, rev, key, at) VALUES (?, ?, ?, ?)', op.id, this.nextRev(), op.key, Date.now())
+        this.sql.exec('UPDATE files SET used = 1 WHERE key = ?', op.key)
+        return
+      }
+      case 'sticker.delete':
+        // もう送ったスタンプは見えたままにするので、画像は残す
+        this.sql.exec('UPDATE stickers SET deleted = 1, rev = ? WHERE id = ?', this.nextRev(), op.id)
+        return
+      case 'date': {
+        need(isText(op.id, 36) && op.id && isText(op.name, 30) && op.name.trim() && isText(op.icon, 40) && isText(op.tint, 30) && isDay(op.day) && typeof op.yearly === 'boolean')
+        if (this.first('SELECT count(*) AS n FROM dates WHERE deleted = 0').n >= LIMIT.dates) throw new Refusal(507, 'full')
+        this.sql.exec(`INSERT INTO dates (id, rev, name, icon, tint, day, yearly) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET
+          rev = excluded.rev, name = excluded.name, icon = excluded.icon, tint = excluded.tint, day = excluded.day, yearly = excluded.yearly, deleted = 0`,
+          op.id, this.nextRev(), op.name.trim(), op.icon, op.tint, op.day, op.yearly ? 1 : 0)
+        return
+      }
+      case 'date.delete':
+        this.sql.exec('UPDATE dates SET deleted = 1, rev = ? WHERE id = ?', this.nextRev(), op.id)
+        return
       case 'read': {
         need(Number.isInteger(op.seq) && op.seq >= 0)
         const seq = Math.min(op.seq, this.info.rev)
@@ -281,6 +455,7 @@ export class Couple extends DurableObject {
       case 'room.delete':
         room(op.room)
         this.sql.exec('UPDATE rooms SET deleted = 1, rev = ? WHERE id = ?', this.nextRev(), op.room)
+        for (const m of this.rows('SELECT id, data FROM messages WHERE room = ? AND data IS NOT NULL', op.room)) this.forget(m, dropped)
         this.sql.exec('DELETE FROM messages WHERE room = ?', op.room)
         this.sql.exec('DELETE FROM prefs WHERE room = ?', op.room)
         pushes.push({ type: 'gone', room: op.room })
@@ -316,6 +491,136 @@ export class Couple extends DurableObject {
       }
     }
     throw new Refusal(400, 'bad_request')
+  }
+
+  // MARK: ファイル
+
+  /** メッセージと一緒に消すファイルを集める。スタンプの画像は、ほかでも使うので残す */
+  forget(m, dropped) {
+    const key = JSON.parse(m.data)?.key
+    if (key && !this.first('SELECT 1 FROM stickers WHERE key = ?', key) && !this.first('SELECT 1 FROM messages WHERE id != ? AND gone = 0 AND data LIKE ? LIMIT 1', m.id, `%${key}%`)) dropped.push(key)
+  }
+
+  get registry() { return this.env.REGISTRY.get(this.env.REGISTRY.idFromName('all')) }
+
+  async putFile(key, request) {
+    const size = Number(request.headers.get('X-Size')), type = request.headers.get('Content-Type') ?? 'application/octet-stream', place = this.env.FILES ? 'r2' : 'inside'
+    if (!Number.isInteger(size) || size <= 0 || size > LIMIT.file || !isText(type, 100)) throw new Refusal(413, 'too_large')
+    // 送り直し。もうそろっている
+    if (this.first('SELECT 1 FROM files WHERE key = ?', key)) { await request.body?.cancel(); return {} }
+    if (this.first('SELECT coalesce(sum(size), 0) AS n FROM files').n + size > LIMIT.couple[place] || !await this.registry.use(size, LIMIT.total[place])) throw new Refusal(507, 'full')
+    let got = 0
+    try {
+      if (place === 'r2') {
+        const fixed = new FixedLengthStream(size)
+        await Promise.all([request.body.pipeTo(fixed.writable), this.env.FILES.put(`${this.info.name}/${key}`, fixed.readable)])
+        got = size
+      } else {
+        let rest = new Uint8Array(0), n = 0
+        const write = data => this.sql.exec('INSERT OR REPLACE INTO chunks VALUES (?, ?, ?)', key, n++, data)
+        for await (const part of request.body) {
+          got += part.byteLength
+          if (got > size) break
+          const joined = new Uint8Array(rest.length + part.byteLength)
+          joined.set(rest); joined.set(part, rest.length)
+          rest = joined
+          while (rest.length >= CHUNK) { write(rest.slice(0, CHUNK)); rest = rest.slice(CHUNK) }
+        }
+        if (rest.length) write(rest)
+      }
+      need(got === size)
+    } catch (error) {
+      this.sql.exec('DELETE FROM chunks WHERE key = ?', key)
+      await this.registry.use(-size)
+      throw error
+    }
+    this.sql.exec('INSERT OR REPLACE INTO files (key, size, type, place, at) VALUES (?, ?, ?, ?, ?)', key, size, type, place, Date.now())
+    await this.schedule()
+    return {}
+  }
+
+  async getFile(key) {
+    const file = this.first('SELECT * FROM files WHERE key = ?', key)
+    if (!file) throw new Refusal(404, 'not_found')
+    const headers = { 'Content-Type': file.type, 'Content-Length': String(file.size), 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' }
+    if (file.place === 'r2') {
+      const object = await this.env.FILES?.get(`${this.info.name}/${key}`)
+      if (!object) throw new Refusal(404, 'not_found')
+      return new Response(object.body, { headers })
+    }
+    let n = 0
+    return new Response(new ReadableStream({
+      pull: controller => {
+        const row = this.first('SELECT data FROM chunks WHERE key = ? AND n = ?', key, n++)
+        if (row) controller.enqueue(new Uint8Array(row.data)); else controller.close()
+      },
+    }), { headers })
+  }
+
+  async dropFiles(keys) {
+    let bytes = 0
+    for (const key of keys) {
+      const file = this.first('DELETE FROM files WHERE key = ? RETURNING size, place', key)
+      if (!file) continue
+      bytes += file.size
+      this.sql.exec('DELETE FROM chunks WHERE key = ?', key)
+      if (file.place === 'r2') await this.env.FILES?.delete(`${this.info.name}/${key}`)
+    }
+    if (bytes) await this.registry.use(-bytes)
+  }
+
+  // MARK: 決まった時刻に行うこと
+
+  /** 次に起きる時刻を決める。いちばん早い送信予約か、朝9時(記念日の知らせと片付け) */
+  async schedule() {
+    const due = this.first('SELECT min(due) AS at FROM messages WHERE due IS NOT NULL').at
+    let morning = this.first("SELECT v FROM marks WHERE k = 'morning'")?.v
+    if (this.first('SELECT 1 FROM dates WHERE deleted = 0 LIMIT 1') || this.first('SELECT 1 FROM files WHERE used = 0 LIMIT 1')) {
+      if (!morning) this.sql.exec("INSERT OR REPLACE INTO marks VALUES ('morning', ?)", morning = nextMorning(Date.now()))
+    } else if (morning) {
+      this.sql.exec("DELETE FROM marks WHERE k = 'morning'")
+      morning = null
+    }
+    const at = Math.min(due ?? Infinity, morning ?? Infinity), now = await this.ctx.storage.getAlarm()
+    if (at === Infinity) { if (now !== null) await this.ctx.storage.deleteAlarm() } else if (now !== at) await this.ctx.storage.setAlarm(Math.max(at, Date.now() + 1))
+  }
+
+  async alarm() {
+    if (!this.exists) return
+    const now = Date.now(), pushes = { 1: [], 2: [] }
+    for (const m of this.rows('SELECT * FROM messages WHERE due <= ? ORDER BY due', now)) {
+      const rev = this.nextRev()
+      this.sql.exec('UPDATE messages SET due = NULL, seq = ?, rev = ?, sent = ? WHERE id = ?', rev, rev, now, m.id)
+      pushes[m.author].push({ type: 'message', id: m.id }, { type: 'sent', id: m.id })
+    }
+    const isSent = pushes[1].length + pushes[2].length > 0
+    if (isSent) this.broadcast()
+
+    const morning = this.first("SELECT v FROM marks WHERE k = 'morning'")?.v
+    let notices = []
+    if (morning && morning <= now) {
+      this.sql.exec("DELETE FROM marks WHERE k = 'morning'")
+      notices = this.notices(today(now))
+      await this.dropFiles(this.rows('SELECT key FROM files WHERE used = 0 AND at < ?', now - 2 * DAY).map(f => f.key))
+    }
+    await this.schedule()
+    for (const me of ['1', '2']) if (pushes[me].length) await this.notify(me, pushes[me])
+    for (const { bark } of this.rows('SELECT bark FROM members WHERE bark IS NOT NULL')) {
+      for (const title of notices) await this.bark(bark, { title, body: '', group: 'Talku', url: 'talku://dates' })
+    }
+  }
+
+  /** その日の記念日。id が start のものは付き合った日で、100日ごとと1年ごとの節目も知らせる */
+  notices(now) {
+    const found = []
+    for (const d of this.rows('SELECT * FROM dates WHERE deleted = 0 ORDER BY day')) {
+      if (d.id === 'start') {
+        const days = dayNumber(now) - dayNumber(d.day) + 1, years = Number(now.slice(0, 4)) - Number(d.day.slice(0, 4))
+        if (years > 0 && isSameDay(d.day, now)) found.push(`今日で${years}周年です`)
+        if (days > 0 && days % 100 === 0) found.push(`今日で${days}日目です`)
+      } else if (d.day === now || (d.yearly && d.day < now && isSameDay(d.day, now))) found.push(`今日は「${d.name}」です`)
+    }
+    return found
   }
 
   // MARK: つながっている画面
@@ -400,24 +705,40 @@ export class Couple extends DurableObject {
         if (partner) clear(partner.id, partner.bark, p.room)
         continue
       }
+      if (p.type === 'sent') {
+        // 自分の送信予約が送られた知らせ
+        const m = this.first('SELECT m.*, r.name AS title, r.locked FROM messages m JOIN rooms r ON r.id = m.room WHERE m.id = ?', p.id)
+        if (m && mine && !this.isViewing(me, m.room)) jobs.push(() => this.bark(mine, {
+          title: '送信予約されたメッセージが送信されました', subtitle: `@${m.title}`, body: m.locked || m.hidden ? '' : summary(m), group: m.title, url: `talku://room/${m.room}`,
+        }))
+        continue
+      }
+      if (p.type === 'unsent') {
+        if (partner && this.first('DELETE FROM pushed WHERE member = ? AND room = ? AND id = ? RETURNING id', partner.id, p.room, p.id) && partner.bark) {
+          jobs.push(() => this.bark(partner.bark, { id: p.id, delete: '1', body: '' }))
+        }
+        continue
+      }
       if (!partner?.bark) continue
       if (p.type !== 'message') {
         jobs.push(() => this.bark(partner.bark, { title: p.type === 'note' ? `${sender.name}がつぶやきました` : `${sender.name}が${p.text}`, body: p.type === 'note' ? p.text : '', group: 'Talku', url: 'talku://home', ...icon }))
         continue
       }
+      const m = this.first('SELECT * FROM messages WHERE id = ? AND gone = 0', p.id)
+      if (!m || m.silent) continue
       const room = this.first(`SELECT r.name, r.locked, coalesce(p.muted, 0) AS muted, coalesce(p.read, 0) AS read FROM rooms r
-        LEFT JOIN prefs p ON p.room = r.id AND p.member = ? WHERE r.id = ? AND r.deleted = 0`, partner.id, p.room)
-      if (!room || room.muted || this.isViewing(partner.id, p.room)) continue
-      let id = p.id, body = p.text.length > 300 ? `${p.text.slice(0, 300)}…` : p.text
-      if (room.locked) {
+        LEFT JOIN prefs p ON p.room = r.id AND p.member = ? WHERE r.id = ? AND r.deleted = 0`, partner.id, m.room)
+      if (!room || room.muted || this.isViewing(partner.id, m.room)) continue
+      let id = m.id, body = summary(m)
+      if (room.locked || m.hidden) {
         // 同じidで送ると前の通知が置き換わり、件数だけが増えていく
-        if (counted.has(p.room)) continue
-        counted.add(p.room)
-        id = p.room
-        body = `${this.first('SELECT count(*) AS n FROM messages WHERE room = ? AND author = ? AND seq > ?', p.room, me, room.read).n}件のメッセージ`
+        if (counted.has(m.room)) continue
+        counted.add(m.room)
+        id = m.room
+        body = `${this.first('SELECT count(*) AS n FROM messages WHERE room = ? AND author = ? AND seq > ? AND gone = 0 AND due IS NULL', m.room, me, room.read).n}件のメッセージ`
       }
-      this.sql.exec('INSERT OR IGNORE INTO pushed VALUES (?, ?, ?)', partner.id, p.room, id)
-      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${p.room}`, ...icon }))
+      this.sql.exec('INSERT OR IGNORE INTO pushed VALUES (?, ?, ?)', partner.id, m.room, id)
+      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...icon }))
     }
     // 届く順が入れ替わらないように、1つずつ送る
     for (const job of jobs.slice(0, 45)) await job()
@@ -458,7 +779,6 @@ async function route(request, env) {
     await limited(env.USE, ip)
     return forward(second, `a/${third}`)
   }
-  if (third) throw new Refusal(404, 'not_found')
 
   if (method === 'POST' && !second && first === 'couples') {
     await limited(env.ENTER, ip)
@@ -477,11 +797,16 @@ async function route(request, env) {
   }
 
   const [, name, token] = request.headers.get('Authorization')?.match(/^Bearer ([2-9A-HJ-NP-Z]{6})\.([0-9a-f]{64})$/) ?? []
-  if (!token || second || !['sync', 'socket', 'bark', 'invite', 'couple'].includes(first)) throw new Refusal(404, 'not_found')
+  const isFile = first === 'files' && UUID.test(second ?? '') && ['GET', 'PUT'].includes(method)
+  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files'].includes(first)) throw new Refusal(404, 'not_found')
   await limited(env.USE, token)
   const headers = new Headers({ 'X-Token': token })
   if (request.headers.get('Upgrade')) headers.set('Upgrade', request.headers.get('Upgrade'))
-  return forward(name, first, { method, headers, body: request.body })
+  if (isFile) {
+    headers.set('Content-Type', request.headers.get('Content-Type') ?? 'application/octet-stream')
+    headers.set('X-Size', request.headers.get('Content-Length') ?? '')
+  }
+  return forward(name, isFile ? `files/${second}` : first, { method, headers, body: request.body })
 }
 
 export default {
