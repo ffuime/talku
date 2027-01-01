@@ -15,7 +15,7 @@ final class Talk {
     }
 
     enum Sheet: Identifiable {
-        case emoji(Line), tree(String), schedule(Line?), pins, laters, search, place
+        case emoji(Line), tree(String), schedule(Line?), pins, laters, media, search, place
 
         var id: String {
             switch self {
@@ -24,6 +24,7 @@ final class Talk {
             case .schedule(let line): "schedule \(line?.id ?? "")"
             case .pins: "pins"
             case .laters: "laters"
+            case .media: "media"
             case .search: "search"
             case .place: "place"
             }
@@ -141,20 +142,20 @@ final class Talk {
     }
 
     /// 写真やファイルを大きく開く。開く画面のために、名前を付けて写しを作る
-    func open(_ line: Line) {
-        Task {
-            guard let key = line.data.key, let url = await Files.load(key) else {
-                store.notice = "ファイルを取り出せませんでした。"
-                return
-            }
-            let name = (line.data.name ?? "写真.jpg").replacingOccurrences(of: "/", with: "-")
-            let folder = URL.temporaryDirectory.appending(path: "preview-\(key)", directoryHint: .isDirectory)
-            let copy = folder.appending(path: name)
-            if !FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)) {
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                try? FileManager.default.copyItem(at: url, to: copy)
-            }
-            preview = copy
+    func open(_ line: Line) { Task { preview = await Self.copy(line) } }
+
+    static func copy(_ line: Line) async -> URL? {
+        guard let key = line.data.key, let url = await Files.load(key) else {
+            Store.shared.notice = "ファイルを取り出せませんでした。"
+            return nil
         }
+        let name = (line.data.name ?? "写真.jpg").replacingOccurrences(of: "/", with: "-")
+        let folder = URL.temporaryDirectory.appending(path: "preview-\(key)", directoryHint: .isDirectory)
+        let copy = folder.appending(path: name)
+        if !FileManager.default.fileExists(atPath: copy.path(percentEncoded: false)) {
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: url, to: copy)
+        }
+        return copy
     }
 }

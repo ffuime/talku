@@ -146,6 +146,7 @@ private struct RoomTalk: View {
                     Section {
                         Button { talk.sheet = .pins } label: { Label("ピン留め", image: "q-pin") }
                         Button { talk.sheet = .laters } label: { Label("あとで返信", image: "q-bookmark") }
+                        Button { talk.sheet = .media } label: { Label("写真とファイル", image: "q-images") }
                     }
                     Section {
                         Button { isEditing = true } label: { Label("編集", image: "q-pencil") }
@@ -169,6 +170,7 @@ private struct RoomTalk: View {
         case .schedule(let line): ScheduleSheet(talk: talk, line: line)
         case .pins: LineSheet(talk: talk, title: "ピン留め") { $0.isPinned }
         case .laters: LineSheet(talk: talk, title: "あとで返信") { $0.laterBy == Store.shared.myID }
+        case .media: FilesSheet(talk: talk)
         case .search: SearchSheet(talk: talk)
         case .place: PlaceSheet { talk.post(.location, data: $0) }
         }

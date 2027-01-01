@@ -1,3 +1,4 @@
+import QuickLook
 import SwiftUI
 
 /// 一覧に出すメッセージ1件。押すと、トークのその場所へ飛ぶ
@@ -62,6 +63,75 @@ struct LineSheet: View {
                 .overlay { if lines?.isEmpty == true { ContentUnavailableView { Text("まだありません") } } }
         }
         .onAppear { lines = Store.shared.lines(in: talk.room, matches) }
+    }
+}
+
+/// ルームで送った写真とファイル
+struct FilesSheet: View {
+    let talk: Talk
+    @State private var lines: [Line] = []
+    @State private var isShowingFiles = false
+    @State private var preview: URL?
+
+    var body: some View {
+        let shown = lines.filter { ($0.kind == .file) == isShowingFiles }
+        SheetFrame(title: "写真とファイル") {
+            VStack(spacing: 12) {
+                Picker("種類", selection: $isShowingFiles) {
+                    Text("写真").tag(false)
+                    Text("ファイル").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 260)
+                if isShowingFiles {
+                    List(shown) { line in
+                        FileRow(line: line) { open(line) }
+                    }
+                } else {
+                    ScrollView {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                            ForEach(shown) { line in
+                                Button { open(line) } label: {
+                                    Color.primary.opacity(0.06)
+                                        .aspectRatio(1, contentMode: .fit)
+                                        .overlay { FileImage(key: line.data.key ?? "", maxPixel: 400).scaledToFill() }
+                                        .clipped()
+                                        .contentShape(.rect)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("写真 \(line.sentAt.fullLabel)")
+                            }
+                        }
+                    }
+                }
+            }
+            .overlay { if shown.isEmpty { ContentUnavailableView { Text("まだありません") } } }
+        }
+        .quickLookPreview($preview)
+        .onAppear { lines = Store.shared.lines(in: talk.room) { $0.kind == .image || $0.kind == .file } }
+    }
+
+    private func open(_ line: Line) { Task { preview = await Talk.copy(line) } }
+}
+
+private struct FileRow: View {
+    let line: Line
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                QIcon(name: "file", style: .fill, size: 26).foregroundStyle(Color.brand)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.data.name ?? "ファイル").font(.ui(.body)).lineLimit(2)
+                    Text(line.sentAt.fullLabel).font(.ui(.caption)).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Color.clear)
     }
 }
 
