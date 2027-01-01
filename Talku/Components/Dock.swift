@@ -214,7 +214,7 @@ struct BarDrag: UIViewRepresentable {
             contentInsetAdjustmentBehavior = .never
             keyboardDismissMode = .interactive
             panGestureRecognizer.maximumNumberOfTouches = 1
-            panGestureRecognizer.addTarget(self, action: #selector(move))
+            panGestureRecognizer.addTarget(self, action: #selector(pulled))
         }
 
         required init?(coder: NSCoder) { nil }
@@ -242,7 +242,7 @@ struct BarDrag: UIViewRepresentable {
             return true
         }
 
-        @objc private func move(_ pan: UIPanGestureRecognizer) {
+        @objc private func pulled(_ pan: UIPanGestureRecognizer) {
             let distance = pan.translation(in: self).y, speed = pan.velocity(in: self).y
             let isPanel = dock.panel > 0 && dock.keyboard < 1
             switch pan.state {
