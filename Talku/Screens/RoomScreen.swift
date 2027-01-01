@@ -73,7 +73,7 @@ private struct RoomTalk: View {
         .background(Color.page)
         .onTapGesture { if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } } }
         .onScrollGeometryChange(for: Bool.self) { geo in
-            geo.contentSize.height + geo.contentInsets.bottom - geo.contentOffset.y - geo.containerSize.height > 240
+            geo.contentSize.height - geo.contentOffset.y - geo.containerSize.height > geo.contentInsets.top + 160
         } action: { _, value in
             withAnimation { isAway = value }
         }
@@ -107,7 +107,16 @@ private struct RoomTalk: View {
             Text("トークは2人ともから消えます。元に戻せません。")
         }
         .onChange(of: "\(phase == .active) \(newest?.id ?? "")", initial: true) { if phase == .active { store.read(room) } }
-        .onAppear { store.view(room.id) }
+        .onAppear {
+            store.view(room.id)
+            // 行の高さは出してみるまで分からないので、並び終わってから、いちばん下に合わせ直す
+            Task {
+                for _ in 0..<3 {
+                    try? await Task.sleep(for: .milliseconds(60))
+                    if talk.jump == nil { position.scrollTo(edge: .bottom) }
+                }
+            }
+        }
         .onDisappear {
             store.view(nil)
             Voice.shared.stop()
