@@ -147,19 +147,22 @@ struct NoteComposer: View {
 
     var body: some View {
         GeometryReader { geo in
-            let origin = geo.frame(in: .global).origin
-            let home = CGPoint(x: stage.face.midX - origin.x, y: stage.face.midY - origin.y)
-            let rest = CGPoint(x: geo.size.width / 2, y: geo.size.height * 0.5 + 20)
+            // 中身は画面いっぱいに置き、場所を画面の左上から数える。キーボードで余白が変わっても、一覧での場所がずれない
+            let edge = geo.safeAreaInsets
+            let home = CGPoint(x: stage.face.midX, y: stage.face.midY)
+            let rest = CGPoint(x: edge.leading + geo.size.width / 2, y: edge.top + geo.size.height * 0.5 + 20)
             ZStack {
                 Color.page
-                    .ignoresSafeArea()
                     .opacity(progress)
                     .onTapGesture { isFocused = true }
                 figure
                     .scaleEffect(1 / Self.scale + (1 - 1 / Self.scale) * progress)
                     .position(x: home.x + (rest.x - home.x) * progress, y: home.y + (rest.y - home.y) * progress)
-                buttons.opacity(progress)
+                buttons
+                    .padding(edge)
+                    .opacity(progress)
             }
+            .ignoresSafeArea()
         }
         .tint(Color.primary)
         .onAppear {
