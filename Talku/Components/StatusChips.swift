@@ -20,7 +20,7 @@ struct StatusChips: View {
         }
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
-        .sensoryFeedback(.selection, trigger: now?.id)
+        .sensoryFeedback(.selection, trigger: now?.id) { _, _ in Prefs.now.vibrates }
         .alert("いまの状況", isPresented: $isNaming) {
             TextField("映画", text: $label)
             Button("始める") {

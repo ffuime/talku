@@ -4,6 +4,7 @@ import SwiftUI
 struct SettingsScreen: View {
     private let store = Store.shared
     private let look = Look.shared
+    @Bindable private var prefs = Prefs.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Query(filter: #Predicate<Room> { $0.isHidden }) private var hidden: [Room]
@@ -44,13 +45,43 @@ struct SettingsScreen: View {
                     NavigationLink { FontScreen() } label: {
                         LabeledContent { Text(look.font.title) } label: { RowLabel(title: "フォント", icon: "text") }
                     }
+                    NavigationLink { TalkLookScreen() } label: { RowLabel(title: "トーク", icon: "message-dots") }
+                    NavigationLink { BackdropScreen(room: nil) } label: { RowLabel(title: "背景", icon: "image") }
                 }
 
                 Section("通知") {
                     NavigationLink { BarkScreen() } label: {
                         LabeledContent { Text(store.me?.notifies == true ? "登録済み" : "未登録") } label: { RowLabel(title: "Bark", icon: "bell") }
                     }
+                    NavigationLink { AlertsScreen() } label: { RowLabel(title: "お知らせ", icon: "sliders") }
                     NavigationLink { ScreenTimeScreen() } label: { RowLabel(title: "スクリーンタイム", icon: "hourglass") }
+                }
+
+                Section("操作") {
+                    NavigationLink { QuickEmojiScreen() } label: {
+                        LabeledContent { Text(Prefs.now.quick.joined()) } label: { RowLabel(title: "リアクション", icon: "smile") }
+                    }
+                    Picker(selection: $prefs.values.doubleTap) {
+                        ForEach(Prefs.DoubleTap.allCases) { Text($0.title).tag($0) }
+                    } label: { RowLabel(title: "ダブルタップ", icon: "click") }
+                    Toggle(isOn: $prefs.values.returnSends) { RowLabel(title: "改行キーで送信", icon: "corner-down-left") }
+                    Toggle(isOn: $prefs.values.vibrates) { RowLabel(title: "振動", icon: "smartphone") }
+                }
+
+                Section("データと安全") {
+                    NavigationLink { StorageScreen() } label: { RowLabel(title: "容量", icon: "hard-drive") }
+                    Picker(selection: $prefs.values.quality) {
+                        ForEach(Prefs.Quality.allCases) { Text($0.title).tag($0) }
+                    } label: { RowLabel(title: "写真の画質", icon: "images") }
+                    Toggle(isOn: Binding { prefs.values.locksApp } set: { setLock($0) }) { RowLabel(title: "アプリをロック", icon: "lock-4") }
+                    if prefs.values.locksApp {
+                        Picker(selection: $prefs.values.grace) {
+                            Text("すぐ").tag(0)
+                            Text("1分後").tag(60)
+                            Text("5分後").tag(300)
+                            Text("1時間後").tag(3600)
+                        } label: { RowLabel(title: "ロックするまで", icon: "hourglass") }
+                    }
                 }
 
                 Section("トークルーム") {
@@ -67,6 +98,7 @@ struct SettingsScreen: View {
                     if let problem = store.problem { Text(problem).font(.ui(.footnote)).foregroundStyle(.red) }
                 }
             }
+            .animation(.default, value: prefs.values.locksApp)
             .formLook()
             .tint(Color.brand)
             .navigationTitle("設定")
@@ -95,6 +127,11 @@ struct SettingsScreen: View {
             Text("今あるトークは消え、元に戻せません。")
         }
         .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
+    }
+
+    /// 掛けるときも外すときも、本人かを確かめる
+    private func setLock(_ isOn: Bool) {
+        Task { if await Guard.shared.pass(isOn ? "アプリにロックを掛けます" : "アプリのロックを外します") { prefs.values.locksApp = isOn } }
     }
 
     private static var version: String {

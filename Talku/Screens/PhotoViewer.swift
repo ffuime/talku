@@ -29,7 +29,7 @@ struct PhotoTile: View {
             FileImage(key: line.data.key ?? "", maxPixel: spots.pixel)
                 .scaledToFill()
                 .frame(width: size.width, height: size.height)
-                .background(Color.primary.opacity(0.09))
+                .background(Color.partnerBubble)
                 .clipShape(.rect(cornerRadius: spots.radius))
                 .contentShape(.rect)
         }
@@ -175,7 +175,7 @@ struct PhotoViewer: View {
         let key = line.data.key ?? ""
         return Color.white.opacity(0.08)
             .overlay {
-                if let image = Files.cached(key, ZoomPage.pixel) ?? Files.cached(key, spots.pixel) { Image(uiImage: image).resizable().scaledToFill() }
+                if let image = Files.cached(key, ZoomView.pixel) ?? Files.cached(key, spots.pixel) { Image(uiImage: image).resizable().scaledToFill() }
             }
             .frame(width: box.width, height: box.height)
             .clipShape(.rect(cornerRadius: isOpen ? min(18, distance / 6) : spots.radius))
@@ -186,21 +186,10 @@ struct PhotoViewer: View {
     // MARK: めくる
 
     private func pages(_ size: CGSize) -> some View {
-        ScrollView(.horizontal) {
-            LazyHStack(spacing: 20) {
-                ForEach(photos) { item in
-                    ZoomPage(key: item.data.key ?? "", preview: spots.pixel, isCurrent: item.id == current) { isZoomed = $0 } tapped: {
-                        withAnimation(.easeInOut(duration: 0.2)) { showsBars.toggle() }
-                    }
-                    .frame(width: size.width, height: size.height)
-                }
-            }
-            .scrollTargetLayout()
+        Pager(photos: photos, current: $current, preview: spots.pixel, isZoomed: isZoomed) { isZoomed = $0 } tapped: {
+            withAnimation(.easeInOut(duration: 0.2)) { showsBars.toggle() }
         }
-        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
-        .scrollPosition(id: $current)
-        .scrollIndicators(.hidden)
-        .scrollDisabled(isZoomed)
+        .frame(width: size.width, height: size.height)
     }
 
     // MARK: ボタン
@@ -250,7 +239,6 @@ struct PhotoViewer: View {
             QIcon(name: icon, size: 24).frame(width: 64, height: 50).contentShape(.rect)
         }
         .accessibilityLabel(title)
-        .sensoryFeedback(.success, trigger: saved) { _, new in title == "保存" && new != nil }
     }
 
     private func save() {
@@ -268,6 +256,7 @@ struct PhotoViewer: View {
             do {
                 try await Self.add(data)
                 withAnimation { saved = line.id }
+                Haptic.success()
             } catch { problem = "保存できませんでした。" }
         }
     }
@@ -277,27 +266,86 @@ struct PhotoViewer: View {
     }
 }
 
-/// 1枚の写真。つまむか2回押すと大きくなる
-private struct ZoomPage: UIViewRepresentable {
-    static let pixel: CGFloat = 2048
-
-    let key: String
+/// 横へ送って、前後の写真をめくる。開く写真をはじめに決めておけるので、別の写真が出ることはない
+private struct Pager: UIViewControllerRepresentable {
+    let photos: [Line]
+    @Binding var current: String?
     let preview: CGFloat
-    let isCurrent: Bool
+    let isZoomed: Bool
     let zoomed: (Bool) -> Void
     let tapped: () -> Void
 
-    func makeUIView(context: Context) -> ZoomView { ZoomView() }
+    final class Page: UIViewController {
+        let id: String
+        let zoom = ZoomView()
 
-    func updateUIView(_ view: ZoomView, context: Context) {
-        view.zoomed = zoomed
-        view.tapped = tapped
-        view.show(key, preview)
-        if !isCurrent, view.zoomScale != 1 { view.setZoomScale(1, animated: false) }
+        init(_ line: Line, _ preview: CGFloat) {
+            id = line.id
+            super.init(nibName: nil, bundle: nil)
+            zoom.show(line.data.key ?? "", preview)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func loadView() { view = zoom }
+
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            zoom.setZoomScale(1, animated: false)
+        }
+    }
+
+    final class Coordinator: NSObject, UIPageViewControllerDataSource, UIPageViewControllerDelegate {
+        var pager: Pager
+
+        init(_ pager: Pager) { self.pager = pager }
+
+        func page(_ line: Line) -> Page {
+            let page = Page(line, pager.preview)
+            page.zoom.zoomed = { [weak self] in self?.pager.zoomed($0) }
+            page.zoom.tapped = { [weak self] in self?.pager.tapped() }
+            return page
+        }
+
+        private func beside(_ screen: UIViewController, _ step: Int) -> UIViewController? {
+            guard let id = (screen as? Page)?.id, let index = pager.photos.firstIndex(where: { $0.id == id }),
+                  pager.photos.indices.contains(index + step) else { return nil }
+            return page(pager.photos[index + step])
+        }
+
+        func pageViewController(_ screen: UIPageViewController, viewControllerBefore page: UIViewController) -> UIViewController? { beside(page, -1) }
+        func pageViewController(_ screen: UIPageViewController, viewControllerAfter page: UIViewController) -> UIViewController? { beside(page, 1) }
+
+        func pageViewController(_ screen: UIPageViewController, didFinishAnimating finished: Bool, previousViewControllers: [UIViewController], transitionCompleted: Bool) {
+            guard transitionCompleted, let id = (screen.viewControllers?.first as? Page)?.id, id != pager.current else { return }
+            pager.current = id
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIPageViewController {
+        let screen = UIPageViewController(transitionStyle: .scroll, navigationOrientation: .horizontal, options: [.interPageSpacing: 20])
+        screen.view.backgroundColor = .clear
+        screen.dataSource = context.coordinator
+        screen.delegate = context.coordinator
+        if let line = photos.first(where: { $0.id == current }) ?? photos.first {
+            screen.setViewControllers([context.coordinator.page(line)], direction: .forward, animated: false)
+        }
+        return screen
+    }
+
+    func updateUIViewController(_ screen: UIPageViewController, context: Context) {
+        context.coordinator.pager = self
+        // 大きくしているあいだは、めくらずに写真の中を動かす
+        for case let scroll as UIScrollView in screen.view.subviews where scroll.isScrollEnabled == isZoomed { scroll.isScrollEnabled = !isZoomed }
     }
 }
 
+/// 1枚の写真。つまむか2回押すと大きくなる
 private final class ZoomView: UIScrollView, UIScrollViewDelegate {
+    static let pixel: CGFloat = 2048
+
     var zoomed: (Bool) -> Void = { _ in }
     var tapped: () -> Void = {}
 
@@ -338,10 +386,10 @@ private final class ZoomView: UIScrollView, UIScrollViewDelegate {
     func show(_ key: String, _ preview: CGFloat) {
         guard self.key != key else { return }
         self.key = key
-        set(Files.cached(key, ZoomPage.pixel) ?? Files.cached(key, preview))
+        set(Files.cached(key, ZoomView.pixel) ?? Files.cached(key, preview))
         if picture.image == nil { spinner.startAnimating() }
         Task { [weak self] in
-            let image = await Files.image(key, maxPixel: ZoomPage.pixel)
+            let image = await Files.image(key, maxPixel: ZoomView.pixel)
             guard let self, self.key == key else { return }
             spinner.stopAnimating()
             if let image { set(image) }

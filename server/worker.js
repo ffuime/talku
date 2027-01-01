@@ -33,6 +33,19 @@ const isDay = value => typeof value === 'string' && /^\d{4}-\d\d-\d\d$/.test(val
 /** 毎年の繰り返し。うるう日は、ない年には2月28日にする */
 const isSameDay = (day, now) => day.slice(5) === now.slice(5) || (day.slice(5) === '02-29' && now.slice(5) === '02-28' && !isDay(`${now.slice(0, 4)}-02-29`))
 
+/** 知らせの受け取り方。人ごとに持つ */
+const ALERTS = { message: true, note: true, status: true, date: true, body: true, quiet: null, sound: null }
+const SOUNDS = ['silence', 'bell', 'birdsong', 'bloom', 'calypso', 'chime', 'glass', 'minuet', 'newmail', 'spell', 'tiptoes', 'update']
+const alertsOf = text => ({ ...ALERTS, ...JSON.parse(text ?? 'null') })
+/** おやすみ時間の中か。from と to は0時からの分で、日をまたいでもよい */
+const isQuiet = ({ quiet }, at = Date.now()) => {
+  if (!quiet) return false
+  const now = Math.floor((at + JST) % DAY / 60_000), { from, to } = quiet
+  return from <= to ? now >= from && now < to : now >= from || now < to
+}
+/** 音と、画面を光らせるかどうか */
+const tone = (alerts, at) => isQuiet(alerts, at) ? { level: 'passive' } : alerts.sound ? { sound: alerts.sound } : {}
+
 const statusText = ({ kind, label }, end) => kind === 'other' ? `${label}を${end ? '終えました' : '始めました'}` : STATUS[kind][end ? 1 : 0]
 
 /** 通知に出す中身 */
@@ -125,6 +138,7 @@ export class Couple extends DurableObject {
       kind: "TEXT NOT NULL DEFAULT 'text'", data: 'TEXT', reply: 'TEXT', edited: 'INTEGER NOT NULL DEFAULT 0', reactions: 'TEXT', pinned: 'INTEGER NOT NULL DEFAULT 0',
       later: 'TEXT', silent: 'INTEGER NOT NULL DEFAULT 0', hidden: 'INTEGER NOT NULL DEFAULT 0', due: 'INTEGER', gone: 'INTEGER NOT NULL DEFAULT 0', hid: "TEXT NOT NULL DEFAULT ''",
     })) if (!has.has(name)) this.sql.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`)
+    if (!this.rows("SELECT name FROM pragma_table_info('members')").some(c => c.name === 'alerts')) this.sql.exec('ALTER TABLE members ADD COLUMN alerts TEXT')
     this.sql.exec('CREATE INDEX IF NOT EXISTS messages_due ON messages (due) WHERE due IS NOT NULL')
   }
 
@@ -226,10 +240,17 @@ export class Couple extends DurableObject {
     if (method === 'POST' && first === 'sync') return json(await this.sync(me, await read(request)))
     if (first === 'files' && UUID.test(second ?? '')) return method === 'PUT' ? json(await this.putFile(second, request)) : this.getFile(second)
     if (method === 'GET' && first === 'socket') return this.socket(request, me)
+    if (method === 'GET' && first === 'usage') return json(this.usage())
     if (method === 'POST' && first === 'bark') return json(await this.setBark(me, await read(request)))
     if (method === 'POST' && first === 'invite') return json(this.invite(me))
     if (method === 'DELETE' && first === 'couple') return json(await this.cancel())
     throw new Refusal(404, 'not_found')
+  }
+
+  /** 使っている容量 */
+  usage() {
+    const place = this.env.FILES ? 'r2' : 'inside', { n, size } = this.first('SELECT count(*) AS n, coalesce(sum(size), 0) AS size FROM files')
+    return { files: size, count: n, limit: LIMIT.couple[place], messages: this.first('SELECT count(*) AS n FROM messages WHERE gone = 0').n }
   }
 
   photo(hash) {
@@ -283,8 +304,8 @@ export class Couple extends DurableObject {
       stickers: this.rows('SELECT id, key, at, deleted FROM stickers WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, deleted: !!x.deleted })),
       dates: this.rows('SELECT id, name, icon, tint, day, yearly, deleted FROM dates WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, yearly: !!x.yearly, deleted: !!x.deleted })),
       invite: pin && seat !== me ? name + pin : null,
-      members: this.rows(`SELECT id, name, icon, tint, photo_hash AS photo, note, status, bark IS NOT NULL AS notifies FROM members WHERE rev > ? AND rev <= ?`, since, upto)
-        .map(m => ({ ...m, note: JSON.parse(m.note), status: JSON.parse(m.status), notifies: !!m.notifies })),
+      members: this.rows(`SELECT id, name, icon, tint, photo_hash AS photo, note, status, alerts, bark IS NOT NULL AS notifies FROM members WHERE rev > ? AND rev <= ?`, since, upto)
+        .map(({ alerts, ...m }) => ({ ...m, note: JSON.parse(m.note), status: JSON.parse(m.status), notifies: !!m.notifies, ...m.id === me && { alerts: alertsOf(alerts) } })),
       rooms: this.rows('SELECT id, name, icon, tint, locked, created, deleted FROM rooms WHERE rev > ? AND rev <= ?', since, upto)
         .map(r => ({ ...r, locked: !!r.locked, deleted: !!r.deleted })),
       prefs: this.rows('SELECT room, pinned, hidden, muted, read FROM prefs WHERE member = ? AND rev > ? AND rev <= ?', me, since, upto)
@@ -299,7 +320,15 @@ export class Couple extends DurableObject {
     need(Object.hasOwn(KINDS, kind))
     if (kind === 'text') {
       need(isText(op.text, LIMIT.text) && op.text.trim())
-      return { kind, text: op.text, data: null }
+      const data = {}
+      // 文の中の「@ルーム名」が、どのルームのことか
+      if (d.mentions != null) {
+        need(Array.isArray(d.mentions) && d.mentions.length <= 10 && d.mentions.every(x => x && isText(x.room, 36) && x.room && isText(x.name, 30) && x.name))
+        if (d.mentions.length) data.mentions = d.mentions.map(({ room, name }) => ({ room, name }))
+      }
+      // ほかのルームから「@」で一緒に送られたもの。元のルーム
+      if (d.from != null) { need(isText(d.from, 36) && d.from); data.from = d.from }
+      return { kind, text: op.text, data: Object.keys(data).length ? data : null }
     }
     const number = (value, max) => { need(typeof value === 'number' && Number.isFinite(value) && Math.abs(value) <= max); return value }
     if (kind === 'location') return { kind, text: '', data: { lat: number(d.lat, 90), lng: number(d.lng, 180), name: isText(d.name, 200) ? d.name : null } }
@@ -471,6 +500,15 @@ export class Couple extends DurableObject {
         if (op.photo === '') this.sql.exec('UPDATE members SET photo = NULL, photo_hash = NULL WHERE id = ?', me)
         this.sql.exec('UPDATE members SET name = ?, icon = ?, tint = ?, rev = ? WHERE id = ?', op.name.trim(), op.icon, op.tint, this.nextRev(), me)
         return
+      case 'alerts': {
+        const { quiet } = op, isMinute = n => Number.isInteger(n) && n >= 0 && n < 1440
+        need(['message', 'note', 'status', 'date', 'body'].every(key => typeof op[key] === 'boolean') && (op.sound == null || SOUNDS.includes(op.sound)))
+        need(quiet == null || (isMinute(quiet.from) && isMinute(quiet.to) && quiet.from !== quiet.to))
+        this.sql.exec('UPDATE members SET alerts = ?, rev = ? WHERE id = ?', JSON.stringify({
+          message: op.message, note: op.note, status: op.status, date: op.date, body: op.body, sound: op.sound ?? null, quiet: quiet ? { from: quiet.from, to: quiet.to } : null,
+        }), this.nextRev(), me)
+        return
+      }
       case 'note': {
         const clear = op.text === '' && !op.emoji
         need(isText(op.text, 120) && [...new Intl.Segmenter('ja').segment(op.text)].length <= 30 && (op.emoji == null || isText(op.emoji, 32)))
@@ -595,7 +633,9 @@ export class Couple extends DurableObject {
     for (const m of this.rows('SELECT * FROM messages WHERE due <= ? ORDER BY due', now)) {
       const rev = this.nextRev()
       this.sql.exec('UPDATE messages SET due = NULL, seq = ?, rev = ?, sent = ? WHERE id = ?', rev, rev, now, m.id)
-      pushes[m.author].push({ type: 'message', id: m.id }, { type: 'sent', id: m.id })
+      pushes[m.author].push({ type: 'message', id: m.id })
+      // 「@」で一緒に送った分は、元のルームの1通だけで知らせる
+      if (!JSON.parse(m.data)?.from) pushes[m.author].push({ type: 'sent', id: m.id })
     }
     const isSent = pushes[1].length + pushes[2].length > 0
     if (isSent) this.broadcast()
@@ -609,8 +649,9 @@ export class Couple extends DurableObject {
     }
     await this.schedule()
     for (const me of ['1', '2']) if (pushes[me].length) await this.notify(me, pushes[me])
-    for (const { bark } of this.rows('SELECT bark FROM members WHERE bark IS NOT NULL')) {
-      for (const title of notices) await this.bark(bark, { title, body: '', group: 'Talku', url: 'talku://dates' })
+    for (const { bark, alerts } of this.rows('SELECT bark, alerts FROM members WHERE bark IS NOT NULL')) {
+      if (!alertsOf(alerts).date) continue
+      for (const title of notices) await this.bark(bark, { title, body: '', group: 'Talku', url: 'talku://dates', ...tone(alertsOf(alerts)) })
     }
   }
 
@@ -701,8 +742,9 @@ export class Couple extends DurableObject {
 
   async notify(me, pushes) {
     const sender = this.first('SELECT name, photo_hash FROM members WHERE id = ?', me)
-    const partner = this.first('SELECT id, bark FROM members WHERE id != ?', me)
-    const mine = this.first('SELECT bark FROM members WHERE id = ?', me)?.bark
+    const partner = this.first('SELECT id, bark, alerts FROM members WHERE id != ?', me)
+    const self = this.first('SELECT bark, alerts FROM members WHERE id = ?', me), mine = self?.bark
+    const alerts = alertsOf(partner?.alerts), myAlerts = alertsOf(self?.alerts)
     const icon = sender.photo_hash ? { icon: `${this.env.HOME}/a/${this.info.name}/${sender.photo_hash}` } : {}
     const jobs = [], counted = new Set(), cleared = new Set()
     const clear = (member, key, room) => {
@@ -725,7 +767,7 @@ export class Couple extends DurableObject {
         // 自分の送信予約が送られた知らせ
         const m = this.first('SELECT m.*, r.name AS title, r.locked FROM messages m JOIN rooms r ON r.id = m.room WHERE m.id = ?', p.id)
         if (m && mine && !this.isViewing(me, m.room)) jobs.push(() => this.bark(mine, {
-          title: '送信予約されたメッセージが送信されました', subtitle: `@${m.title}`, body: m.locked || m.hidden ? '' : summary(m), group: m.title, url: `talku://room/${m.room}`,
+          title: '送信予約されたメッセージが送信されました', subtitle: `@${m.title}`, body: m.locked || m.hidden || !myAlerts.body ? '' : summary(m), group: m.title, url: `talku://room/${m.room}`, ...tone(myAlerts),
         }))
         continue
       }
@@ -735,9 +777,9 @@ export class Couple extends DurableObject {
         }
         continue
       }
-      if (!partner?.bark) continue
+      if (!partner?.bark || !alerts[p.type]) continue
       if (p.type !== 'message') {
-        jobs.push(() => this.bark(partner.bark, { title: p.type === 'note' ? `${sender.name}がつぶやきました` : `${sender.name}が${p.text}`, body: p.type === 'note' ? p.text : '', group: 'Talku', url: 'talku://home', ...icon }))
+        jobs.push(() => this.bark(partner.bark, { title: p.type === 'note' ? `${sender.name}がつぶやきました` : `${sender.name}が${p.text}`, body: p.type === 'note' && alerts.body ? p.text : '', group: 'Talku', url: 'talku://home', ...icon, ...tone(alerts) }))
         continue
       }
       const m = this.first('SELECT * FROM messages WHERE id = ? AND gone = 0', p.id)
@@ -746,7 +788,7 @@ export class Couple extends DurableObject {
         LEFT JOIN prefs p ON p.room = r.id AND p.member = ? WHERE r.id = ? AND r.deleted = 0`, partner.id, m.room)
       if (!room || room.muted || this.isViewing(partner.id, m.room)) continue
       let id = m.id, body = summary(m)
-      if (room.locked || m.hidden) {
+      if (room.locked || m.hidden || !alerts.body) {
         // 同じidで送ると前の通知が置き換わり、件数だけが増えていく
         if (counted.has(m.room)) continue
         counted.add(m.room)
@@ -761,7 +803,7 @@ export class Couple extends DurableObject {
         if (n > 1) body = `写真を${n}枚送信しました`
       }
       this.sql.exec('INSERT OR IGNORE INTO pushed VALUES (?, ?, ?)', partner.id, m.room, id)
-      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...icon }))
+      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...icon, ...tone(alerts) }))
     }
     // 届く順が入れ替わらないように、1つずつ送る
     for (const job of jobs.slice(0, 45)) await job()
@@ -831,7 +873,7 @@ async function route(request, env) {
 
   const [, name, token] = request.headers.get('Authorization')?.match(/^Bearer ([2-9A-HJ-NP-Z]{6})\.([0-9a-f]{64})$/) ?? []
   const isFile = first === 'files' && UUID.test(second ?? '') && ['GET', 'PUT'].includes(method)
-  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files'].includes(first)) throw new Refusal(404, 'not_found')
+  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files', 'usage'].includes(first)) throw new Refusal(404, 'not_found')
   await limited(env.USE, token)
   const headers = new Headers({ 'X-Token': token })
   if (request.headers.get('Upgrade')) headers.set('Upgrade', request.headers.get('Upgrade'))

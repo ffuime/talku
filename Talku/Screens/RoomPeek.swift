@@ -113,7 +113,7 @@ private struct RoomPreview: View {
                     .clipped()
             }
         }
-        .background(Color.page)
+        .background { BackdropView(id: room.isLocked ? "" : Backdrop.chosen(room.id)) }
         .allowsHitTesting(false)
         .tint(Color.primary)
         .environment(\.locale, Locale(identifier: "ja_JP"))

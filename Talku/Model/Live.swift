@@ -19,6 +19,14 @@ import LocalAuthentication
     }
 }
 
+/// ほかのルームへ移る
+@MainActor enum Rooms {
+    static var open: (String) -> Void = { _ in }
+
+    static func url(_ id: String) -> URL? { URL(string: "talku://room/\(id)") }
+    static func go(_ id: String) { open(id) }
+}
+
 /// ロックしたルームの認証。Face IDが使えなければパスコードになる
 @MainActor @Observable
 final class Guard {
@@ -45,6 +53,13 @@ final class Guard {
             return false
         }
         return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+    }
+
+    /// アプリ全体のロックを外す
+    func passApp() async -> Bool {
+        // iPhoneのパスコードを外したあとに、閉じ込められないようにする
+        if !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) { return true }
+        return await pass("Talkuを開きます")
     }
 
     func closeAll() { opened.removeAll() }

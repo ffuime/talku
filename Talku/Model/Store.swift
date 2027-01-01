@@ -215,6 +215,21 @@ final class Store {
         touch(message.roomID)
     }
 
+    /// 文を送る。「@ルーム名」があれば、そのルームにも同じものを送る
+    func say(_ text: String, in room: Room, way: Way = Way()) {
+        let others = ((try? context.fetch(FetchDescriptor<Room>())) ?? []).filter { $0.id != room.id }
+        let known = others.map { Mention(room: $0.id, name: $0.name) }
+        var mentions: [Mention] = []
+        for hit in Mention.find(in: text, known) where mentions.count < 10 && !mentions.contains(hit.mention) { mentions.append(hit.mention) }
+        send(text: text, data: mentions.isEmpty ? nil : MessageData(mentions: mentions), to: room, way: way)
+        for target in others where mentions.contains(where: { $0.room == target.id }) {
+            let copy = Mention.copy(text, for: target.id, mentions), left = mentions.filter { !Mention.find(in: copy, [$0]).isEmpty }
+            // 知らせは、元のルームの1通だけにする
+            let way = Way(isSilent: true, isHidden: way.isHidden, due: way.due)
+            send(text: copy, data: MessageData(mentions: left.isEmpty ? nil : left, from: room.id), to: target, way: way)
+        }
+    }
+
     /// 送信予約の時刻を変える。nil なら今すぐ送る
     func reschedule(_ message: Message, to due: Date?) {
         if let due { message.sentAt = due }
@@ -391,6 +406,23 @@ final class Store {
             if profile.photo == "" { $0.photo = nil }
         }
         enqueue(Op(t: "profile", name: profile.name, icon: profile.icon, tint: profile.tint, photo: profile.photo))
+    }
+
+    func setAlerts(_ alerts: Alerts) {
+        guard alerts != me?.alerts else { return }
+        updateMe { $0.alerts = alerts }
+        enqueue(Op(t: "alerts", message: alerts.message, note: alerts.note, status: alerts.status, date: alerts.date, body: alerts.body,
+                   quiet: alerts.quiet, sound: alerts.sound))
+    }
+
+    struct Usage: Decodable { let files: Int, count: Int, limit: Int, messages: Int }
+
+    /// サーバーで使っている容量
+    func usage() async -> Usage? {
+        #if DEBUG
+        if isOffline { return Usage(files: 48_200_000, count: 96, limit: 800_000_000, messages: 1240) }
+        #endif
+        return try? await call("GET", "usage")
     }
 
     func startStatus(_ kind: StatusKind, label: String? = nil) {
@@ -646,6 +678,11 @@ final class Store {
         viewing = room
         tellViewing()
     }
+
+    /// 閉じたルーム。先に次のルームが開いていれば、そのままにする
+    func unview(_ room: String) { if viewing == room { view(nil) } }
+
+    func isViewing(_ room: String) -> Bool { viewing == room }
 
     private func tellViewing() {
         struct Body: Encodable {

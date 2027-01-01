@@ -7,10 +7,11 @@ struct BubbleShape: Shape {
 
     let isMine: Bool
     let hasTail: Bool
+    var corner: CGFloat = 19
 
     func path(in rect: CGRect) -> Path {
         let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - (hasTail ? Self.tail : 0))
-        let shape = Path(roundedRect: body, cornerRadius: min(19, body.height / 2), style: .continuous)
+        let shape = Path(roundedRect: body, cornerRadius: min(corner, body.height / 2), style: .continuous)
         guard hasTail else { return shape }
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: isMine ? body.maxX - x : body.minX + x, y: body.maxY + y) }
         var tail = Path()
@@ -25,14 +26,12 @@ struct BubbleShape: Shape {
     }
 }
 
-/// リアクションの丸。外側へ、小さな泡が2つ続く
+/// リアクションの丸。リアクションした人のほうへ、小さな泡が2つ続く
 private struct ThoughtShape: Shape {
     let isLeading: Bool
-    let hasBubbles: Bool
 
     func path(in rect: CGRect) -> Path {
         var path = Path(ellipseIn: rect)
-        guard hasBubbles else { return path }
         for (x, y, size) in [(11.0, 15.3, 10.0), (17.3, 23.3, 5.0)] {
             let center = CGPoint(x: rect.midX + (isLeading ? -x : x), y: rect.midY + y)
             path = path.union(Path(ellipseIn: CGRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size)))
@@ -41,41 +40,55 @@ private struct ThoughtShape: Shape {
     }
 }
 
-/// 吹き出しの、相手側の上の角に乗るリアクション
-private struct Reactions: View {
+/// 吹き出しの、外側の上の角に乗るリアクション。相手のものは左、自分のものは右に並び、泡もその人のほうへ出る
+struct Reactions: View {
     /// 吹き出しの上に空けておく高さ
     static let space: CGFloat = 30
-    private static let size: CGFloat = 34
+    private static let size: CGFloat = 34, overlap: CGFloat = 4
 
     let line: Line
     let talk: Talk
     let isMine: Bool
+    /// 写真の内側に収める。横に送る写真では、はみ出すと切れてしまう
+    var isInside = false
+
+    private var members: [String] {
+        let me = Store.shared.myID
+        return line.reactions.keys.sorted { a, _ in a != me }
+    }
+
+    /// 泡が吹き出しの外へ向くときだけ true。横の時刻を、その分よける
+    static func leansOut(_ line: Line, isMine: Bool) -> Bool {
+        line.reactions.keys.contains { ($0 == Store.shared.myID) != isMine } && line.reactions.count == 1
+    }
+
+    private var shift: CGFloat {
+        if isInside { return 8 }
+        let count = CGFloat(members.count), width = count * Self.size - (count - 1) * Self.overlap
+        // 泡が吹き出しの内側へ向くときは、文字に重ならないように外へずらす
+        let isInward = isMine ? members.last == Store.shared.myID : members.first != Store.shared.myID
+        return (isInward ? -13 : 3) - (width - Self.size / 2)
+    }
 
     var body: some View {
-        // 送った人ではないほうを、外側に置く
-        let authors = [line.authorID == "1" ? "2" : "1", line.authorID]
-        let members = (isMine ? authors : authors.reversed()).filter { line.reactions[$0] != nil }
-        HStack(spacing: -6) {
+        HStack(spacing: -Self.overlap) {
             ForEach(members, id: \.self) { member in
-                let isMe = member == Store.shared.myID, isOuter = member == (isMine ? members.first : members.last)
-                let shape = ThoughtShape(isLeading: isMine, hasBubbles: isOuter)
+                let isMe = member == Store.shared.myID, shape = ThoughtShape(isLeading: !isMe)
                 Button { if isMe, let emoji = line.reactions[member] { talk.react(line, emoji) } } label: {
                     Text(line.reactions[member] ?? "")
                         .font(.system(size: 20))
                         .frame(width: Self.size, height: Self.size)
                         .background {
                             shape.stroke(Color.page, lineWidth: 4)
-                            shape.fill(Color.page)
-                            shape.fill(isMe ? Color.brandFill : Color.primary.opacity(0.13))
+                            shape.fill(isMe ? Color.bubble : Color.partnerBubble)
                         }
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
-                .zIndex(isOuter ? 1 : 0)
-                .transition(.scale(scale: 0.2, anchor: isMine ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+                .transition(.scale(scale: 0.2, anchor: isMe ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
             }
         }
-        .offset(x: isMine ? -14 : 14, y: -27)
+        .offset(x: isMine ? shift : -shift, y: isInside ? -20 : -27)
     }
 }
 
@@ -134,13 +147,15 @@ struct MessageRow: View {
         .offset(x: pull)
         .overlay(alignment: .trailing) { replyMark }
         .gesture(SwipeLeft(isOn: line.isSent && !isSelecting && (!isAlbum || Album.width(row.lines) < 240)) { x in
-            if x < -Self.replyPull, !isReady { pops += 1 }
+            if x < -Self.replyPull, !isReady {
+                pops += 1
+                Haptic.tap()
+            }
             pull = x
         } ended: { done in
             if done, isReady { talk.reply(to: line) }
             withAnimation(.spring(duration: 0.35, bounce: 0.3)) { pull = 0 }
         })
-        .sensoryFeedback(.impact, trigger: pops)
         .background(Color.brand.opacity(row.lines.contains { $0.id == talk.flash } ? 0.16 : 0).padding(.horizontal, -10).padding(.vertical, -3))
     }
 
@@ -148,10 +163,9 @@ struct MessageRow: View {
 
     private var replyMark: some View {
         let amount = min(1, -pull / Self.replyPull)
-        return QIcon(name: "reply", size: 19)
-            .foregroundStyle(isReady ? Color.white : Color.secondary)
+        return QIcon(name: "reply", style: .fill, size: 27)
+            .foregroundStyle(isReady ? Color.brand : Color.secondary)
             .frame(width: 34, height: 34)
-            .background(isReady ? Color.brandFill : Color.primary.opacity(0.08), in: .circle)
             .animation(.snappy(duration: 0.15), value: isReady)
             .keyframeAnimator(initialValue: 1.0, trigger: pops) { view, scale in view.scaleEffect(scale) } keyframes: { _ in Self.pop(1.45) }
             .opacity(amount)
@@ -170,12 +184,13 @@ struct MessageRow: View {
 
     private var content: some View {
         VStack(alignment: isMine ? .trailing : .leading, spacing: 3) {
-            if !isInBubble, let quote = row.quote { quoteView(quote, onColor: false) }
+            if let from = line.data.from, let room = store.room(from) { origin(room) }
+            if !BubbleView.holds(line), let quote = row.quote { QuoteView(quote: quote, isOnColor: false, talk: talk) }
             if isAlbum {
                 Album(row: row, talk: talk)
             } else {
-                bubble
-                    .contextMenu { MessageMenu(line: line, talk: talk, row: row) }
+                BubbleView(row: row, talk: talk)
+                    .modifier(Held(line: line, row: row, talk: talk))
                     .overlay(alignment: isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: isMine) }
                     .padding(.top, hasReactions ? Reactions.space : 0)
             }
@@ -187,72 +202,12 @@ struct MessageRow: View {
         .layoutPriority(isAlbum ? 1 : 0)
     }
 
-    private var isInBubble: Bool { [.text, .file, .voice].contains(line.kind) }
-
-    @ViewBuilder private var bubble: some View {
-        if isInBubble {
-            let shape = BubbleShape(isMine: isMine, hasTail: row.isLast), isOnColor = isMine && !line.isScheduled
-            VStack(alignment: .leading, spacing: 6) {
-                if let quote = row.quote { quoteView(quote, onColor: isOnColor) }
-                inside(isOnColor: isOnColor)
-            }
-            .foregroundStyle(isOnColor ? Color.white : Color.primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .padding(.bottom, row.isLast ? BubbleShape.tail : 0)
-            .background {
-                if line.isScheduled {
-                    shape.fill(Color.brand.opacity(0.08)).overlay { shape.stroke(Color.brand, style: Self.dash) }
-                } else {
-                    shape.fill(isMine ? Color.brandFill : Color.primary.opacity(0.09))
-                }
-            }
-            .contentShape(.contextMenuPreview, shape)
-        } else {
-            MediaView(line: line, talk: talk)
-                .overlay { if line.isScheduled { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brand, style: Self.dash) } }
-                .contentShape(.contextMenuPreview, .rect(cornerRadius: 18))
-        }
-    }
-
-    private static let dash = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 4])
-
-    @ViewBuilder private func inside(isOnColor: Bool) -> some View {
-        switch line.kind {
-        case .file: FileView(line: line, talk: talk)
-        case .voice: VoiceView(line: line, isOnColor: isOnColor)
-        default: Text(Self.linked(line.text)).font(.ui(.body)).tint(isOnColor ? Color.white : Color.brand)
-        }
-    }
-
-    /// 文の中のURLを押せるようにする
-    private static func linked(_ text: String) -> AttributedString {
-        var result = AttributedString(text)
-        guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, ["http", "https"].contains(url.scheme), let range = Range(match.range, in: text),
-                  let start = AttributedString.Index(range.lowerBound, within: result), let end = AttributedString.Index(range.upperBound, within: result) else { continue }
-            result[start..<end].link = url
-            result[start..<end].underlineStyle = .single
-        }
-        return result
-    }
-
-    private func quoteView(_ quote: TalkRow.Quote, onColor: Bool) -> some View {
-        Button { if let id = quote.id { talk.jump = id } } label: {
-            HStack(spacing: 7) {
-                Capsule().fill(onColor ? Color.white.opacity(0.7) : Color.brand).frame(width: 3)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(quote.name).font(.ui(.caption, .semibold))
-                    Text(quote.text).font(.ui(.caption)).lineLimit(2).opacity(0.8)
-                }
-                .multilineTextAlignment(.leading)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .contentShape(.rect)
+    /// 「@」で一緒に送られたもの。押すと、元のルームへ移る
+    private func origin(_ room: Room) -> some View {
+        Button { Rooms.go(room.id) } label: {
+            Text("@\(room.name)より").font(.ui(size: 11)).foregroundStyle(.secondary).padding(.horizontal, 8).contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(quote.name)への返信 \(quote.text)")
     }
 
     private var meta: some View {
@@ -271,20 +226,110 @@ struct MessageRow: View {
             } else if row.lines.contains(where: { !$0.isSent }) {
                 QIcon(name: "clock", size: 13).accessibilityElement().accessibilityLabel("送信待ち")
             } else if let time = row.time {
-                if row.isRead { Text("既読") }
-                Text(time).monospacedDigit()
+                if row.isRead, Prefs.now.showsRead { Text("既読") }
+                if Prefs.now.showsTime { Text(time).monospacedDigit() }
             }
         }
         .font(.ui(size: 11))
         .foregroundStyle(.secondary)
         .fixedSize()
-        .padding(.bottom, isInBubble && row.isLast ? BubbleShape.tail + 2 : 2)
+        .padding(.bottom, BubbleView.holds(line) && row.isLast ? BubbleShape.tail + 2 : 2)
         // リアクションの泡と重ならないようにする
-        .padding(isMine ? .trailing : .leading, hasReactions ? 15 : 0)
+        .padding(isMine ? .trailing : .leading, hasReactions && Reactions.leansOut(line, isMine: isMine) ? 15 : 0)
     }
 
     private func mark(_ icon: String, _ label: String) -> some View {
         QIcon(name: icon, style: .fill, size: 13).accessibilityElement().accessibilityLabel(label)
+    }
+}
+
+/// 返信している相手のメッセージ
+private struct QuoteView: View {
+    let quote: TalkRow.Quote
+    let isOnColor: Bool
+    let talk: Talk
+
+    var body: some View {
+        Button { if let id = quote.id { talk.jump = id } } label: {
+            HStack(spacing: 7) {
+                Capsule().fill(isOnColor ? Color.bubbleText.opacity(0.7) : Color.brand).frame(width: 3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(quote.name).font(.ui(.caption, .semibold))
+                    Text(quote.text).font(.ui(.caption)).lineLimit(2).opacity(0.8)
+                }
+                .multilineTextAlignment(.leading)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(quote.name)への返信 \(quote.text)")
+    }
+}
+
+/// 吹き出しだけ。長押しのメニューでも、同じものを描く
+struct BubbleView: View {
+    private static let dash = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 4])
+
+    let row: TalkRow
+    let talk: Talk
+
+    private var line: Line { row.last }
+
+    /// 吹き出しの中に入れるもの。写真やスタンプは、そのまま置く
+    static func holds(_ line: Line) -> Bool { [.text, .file, .voice].contains(line.kind) }
+
+    var body: some View {
+        if Self.holds(line) {
+            let shape = BubbleShape(isMine: row.isMine, hasTail: row.isLast, corner: Prefs.now.corner), isOnColor = row.isMine && !line.isScheduled
+            VStack(alignment: .leading, spacing: 6) {
+                if let quote = row.quote { QuoteView(quote: quote, isOnColor: isOnColor, talk: talk) }
+                inside(isOnColor: isOnColor)
+            }
+            .foregroundStyle(isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .padding(.bottom, row.isLast ? BubbleShape.tail : 0)
+            .background {
+                if line.isScheduled {
+                    shape.fill(Color.page)
+                    shape.fill(Color.brand.opacity(0.08)).overlay { shape.stroke(Color.brand, style: Self.dash) }
+                } else {
+                    shape.fill(row.isMine ? Color.bubble : Color.partnerBubble)
+                }
+            }
+        } else {
+            MediaView(line: line, talk: talk)
+                .overlay { if line.isScheduled { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brand, style: Self.dash) } }
+        }
+    }
+
+    @ViewBuilder private func inside(isOnColor: Bool) -> some View {
+        switch line.kind {
+        case .file: FileView(line: line, talk: talk)
+        case .voice: VoiceView(line: line, isOnColor: isOnColor)
+        default: Text(Self.linked(line)).font(.message).tint(isOnColor ? Color.bubbleText : Prefs.now.partnerBubble == nil || row.isMine ? Color.brand : Color.partnerBubbleText)
+        }
+    }
+
+    /// 文の中のURLと「@ルーム名」を押せるようにする
+    private static func linked(_ line: Line) -> AttributedString {
+        let text = line.text
+        var result = AttributedString(text)
+        func link(_ range: Range<String.Index>, _ url: URL, _ style: (inout AttributedSubstring) -> Void) {
+            guard let start = AttributedString.Index(range.lowerBound, within: result), let end = AttributedString.Index(range.upperBound, within: result) else { return }
+            result[start..<end].link = url
+            style(&result[start..<end])
+        }
+        for hit in Mention.find(in: text, line.data.mentions ?? []) {
+            if let url = Rooms.url(hit.mention.room) { link(hit.range, url) { $0.font = .message.weight(.semibold) } }
+        }
+        guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
+        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+            guard let url = match.url, ["http", "https"].contains(url.scheme), let range = Range(match.range, in: text) else { continue }
+            link(range, url) { $0.underlineStyle = .single }
+        }
+        return result
     }
 }
 
@@ -312,12 +357,8 @@ private struct Album: View {
                 HStack(alignment: .bottom, spacing: Self.spacing) {
                     ForEach(row.lines) { line in
                         PhotoTile(line: line, spots: talk.spots, size: Self.size(line)) { talk.open(line) }
-                            .contentShape(.contextMenuPreview, .rect(cornerRadius: talk.spots.radius))
-                            .contextMenu { MessageMenu(line: line, talk: talk, row: row) }
-                            .overlay(alignment: row.isMine ? .topLeading : .topTrailing) {
-                                // はみ出すと切れるので、写真の内側へ寄せる
-                                Reactions(line: line, talk: talk, isMine: row.isMine).offset(x: row.isMine ? 22 : -22)
-                            }
+                            .modifier(Held(line: line, row: row, talk: talk))
+                            .overlay(alignment: row.isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: row.isMine, isInside: true) }
                             .id(line.id)
                     }
                 }
@@ -332,100 +373,6 @@ private struct Album: View {
             .onChange(of: talk.spots.hidden, initial: true) {
                 if let id = talk.spots.hidden, row.lines.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .center) }
             }
-        }
-    }
-}
-
-/// 長押しのメニュー
-struct MessageMenu: View {
-    let line: Line
-    let talk: Talk
-    let row: TalkRow
-
-    private let store = Store.shared
-    private var isMine: Bool { row.isMine }
-    private var hasTree: Bool { row.trees.contains(line.id) }
-    private var canUnsend: Bool { row.unsendable.contains(line.id) }
-
-    var body: some View {
-        if line.isScheduled { scheduled } else if line.isSent { sent } else { waiting }
-    }
-
-    @ViewBuilder private var sent: some View {
-        ControlGroup {
-            ForEach(Emoji.quick, id: \.self) { emoji in
-                Button { talk.react(line, emoji) } label: { Image(uiImage: Emoji.image(emoji)).accessibilityLabel(emoji) }
-            }
-            Button { talk.sheet = .emoji(line) } label: { Label("ほかの絵文字", image: "q-smile-plus") }
-        }
-        .controlGroupStyle(.palette)
-        // 選んだら、メニューごと閉じる
-        .menuActionDismissBehavior(.enabled)
-
-        Section {
-            // 返信するだけなら、階層にしない
-            if isMine, !hasTree {
-                replyButton("返信")
-            } else {
-                Menu {
-                    replyButton("返信する")
-                    if !isMine {
-                        Button { talk.setLater(line, line.laterBy == nil) } label: {
-                            Label(line.laterBy == nil ? "あとで返信としてマーク" : "マークを外す", image: "q-bookmark")
-                        }
-                    }
-                    if hasTree { Button { talk.sheet = .tree(line.id) } label: { Label("返信ツリー", image: "q-thread") } }
-                } label: {
-                    Label("返信", image: "q-reply")
-                }
-            }
-            if isMine, line.kind == .text { editButton }
-            Button { talk.setPinned(line, !line.isPinned) } label: {
-                line.isPinned ? Label("ピン留めを外す", image: "q-pin-off") : Label("ピン留め", image: "q-pin")
-            }
-            copyButton
-            Button { withAnimation { talk.selection = Set(row.lines.map(\.id)) } } label: { Label("選択", image: "q-cursor") }
-        }
-        Section {
-            Button(role: .destructive) { talk.hide([line.id]) } label: { Label("自分の画面から削除", image: "q-trash") }.tint(.red)
-            if canUnsend { Button(role: .destructive) { talk.unsend(line) } label: { Label("送信取消", image: "q-undo") }.tint(.red) }
-        }
-    }
-
-    @ViewBuilder private var scheduled: some View {
-        Section {
-            Button { if let message = store.message(line.id) { store.reschedule(message, to: nil) } } label: { Label("今すぐ送信", image: "q-send") }
-            Button { talk.sheet = .schedule(line) } label: { Label("時刻を変更", image: "q-calendar-clock") }
-            if line.kind == .text { editButton }
-            copyButton
-        }
-        Section {
-            Button(role: .destructive) { talk.unsend(line) } label: { Label("送信予約を削除", image: "q-trash") }.tint(.red)
-        }
-    }
-
-    @ViewBuilder private var waiting: some View {
-        copyButton
-        Button(role: .destructive) { talk.unsend(line) } label: { Label("送信取消", image: "q-undo") }.tint(.red)
-    }
-
-    private func replyButton(_ title: String) -> some View {
-        Button { talk.reply(to: line) } label: { Label(title, image: "q-reply") }
-    }
-
-    private var editButton: some View {
-        Button { talk.edit(line) } label: { Label("編集", image: "q-pencil") }
-    }
-
-    @ViewBuilder private var copyButton: some View {
-        switch line.kind {
-        case .text:
-            Button { UIPasteboard.general.string = line.text } label: { Label("コピー", image: "q-copy") }
-        case .image:
-            Button {
-                Task { if let key = line.data.key, let image = await Files.image(key, maxPixel: 2048) { UIPasteboard.general.image = image } }
-            } label: { Label("コピー", image: "q-copy") }
-        default: EmptyView()
         }
     }
 }

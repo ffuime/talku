@@ -215,11 +215,42 @@ await sync(b.token, 0, { t: 'date.delete', id: 'start' })
 assert.equal((await sync(a.token, 0)).dates[0].deleted, true)
 await settle(99)
 
+// 「@」でほかのルームにも送ったもの。余計な欄は落とし、形の違うものは断る
+const told = randomUUID(), copy = randomUUID(), memoRoom = room['ちょいメモ'], mentions = [{ room: memoRoom, name: 'ちょいメモ' }]
+r = await sync(a.token, 0, { t: 'send', id: told, room: main, text: '@ちょいメモ 牛乳', data: { mentions: [{ ...mentions[0], evil: 1 }], evil: 1 } },
+  { t: 'send', id: copy, room: memoRoom, text: '牛乳', silent: true, data: { from: main } },
+  { t: 'send', id: randomUUID(), room: main, text: 'x', data: { mentions: [{ room: 1, name: 'x' }] } }, { t: 'send', id: randomUUID(), room: main, text: 'x', data: { from: {} } })
+assert.equal(r.refused.length, 2)
+assert.deepEqual([(await get(b.token, told)).data, (await get(b.token, copy)).data], [{ mentions }, { from: main }])
+assert.deepEqual((await settle(1)).map(p => [p.subtitle, p.body]), [['@メイン', '@ちょいメモ 牛乳']])
+
+// 知らせの受け取り方
+const alerts = { t: 'alerts', message: true, note: false, status: true, date: true, body: false, sound: 'glass', quiet: null }
+assert.equal((await sync(b.token, 0, { ...alerts, sound: '../x' }, { ...alerts, quiet: { from: 1, to: 1 } }, { ...alerts, body: 1 })).refused.length, 3)
+r = await sync(b.token, 0, alerts)
+assert.deepEqual([r.members.find(x => x.id === '2').alerts.sound, 'alerts' in r.members.find(x => x.id === '1')], ['glass', false])
+await sync(a.token, 0, { t: 'note', text: 'しずか' }, { t: 'send', id: randomUUID(), room: main, text: '中身は出ない' })
+p = await settle(1)
+assert.deepEqual([p.length, /^\d+件のメッセージ$/.test(p[0].body), p[0].sound], [1, true, 'glass'])
+await sync(b.token, 0, { ...alerts, body: true, sound: null, quiet: { from: 0, to: 1439 } })
+await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: 'おやすみ' })
+p = await settle(1)
+assert.deepEqual([p.length, p[0].body, p[0].level ?? (new Date(Date.now() + 9 * 3600e3).toISOString().slice(11, 16) === '23:59' ? 'passive' : '')], [1, 'おやすみ', 'passive'])
+await sync(b.token, 0, { ...alerts, message: false, status: false })
+await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: '届かない' }, { t: 'status', id: randomUUID(), kind: 'meal' })
+assert.equal((await settle(0)).length, 0)
+await sync(b.token, 0, { ...alerts, note: true, body: true, sound: null })
+
+// 使っている容量
+const use = (await call('GET', '/usage', { token: a.token })).data
+assert.deepEqual([use.files > 0, use.count > 0, use.limit, use.messages > 10], [true, true, 800_000_000, true])
+assert.equal((await call('GET', '/usage')).status, 404)
+
 // 多いときは分けて受け取り、抜けも重なりもない
 for (let n = 0; n < 11; n++) await sync(a.token, 0, ...Array.from({ length: 50 }, (_, i) => ({ t: 'send', id: randomUUID(), room: room['ちょいメモ'], text: `${n * 50 + i}` })))
 let since = 0, all = [], pages = 0
 do { r = await sync(b.token, since); since = r.rev; all.push(...r.messages); pages++ } while (r.more)
-const memo = all.filter(x => x.room === room['ちょいメモ']).map(x => +x.text)
+const memo = all.filter(x => x.room === memoRoom && x.id !== copy).map(x => +x.text)
 assert.deepEqual([pages, memo.length, memo.every((x, i) => x === i)], [2, 550, true])
 
 // 入れ直したときは、相手に招待し直してもらうと同じ席に戻れる。前の鍵は使えなくなる

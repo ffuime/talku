@@ -15,7 +15,7 @@ final class Talk {
     }
 
     enum Sheet: Identifiable {
-        case emoji(Line), tree(String), schedule(Line?), pins, laters, media, search, place
+        case emoji(Line), tree(String), schedule(Line?), pins, laters, media, search, place, backdrop
 
         var id: String {
             switch self {
@@ -27,6 +27,7 @@ final class Talk {
             case .media: "media"
             case .search: "search"
             case .place: "place"
+            case .backdrop: "backdrop"
             }
         }
     }
@@ -45,13 +46,49 @@ final class Talk {
     let spots = Spots(radius: 18, pixel: 900)
     /// 開いているファイル
     var preview: URL?
-    var isStamping = false
+    /// 入力欄を持ち上げているもの
+    let dock = Dock()
+    private(set) var isStamping = false
     /// 増えるたびに、入力欄へ移る
     private(set) var focus = 0
     @ObservationIgnored private var draft = ""
     private var store: Store { Store.shared }
 
     init(room: Room) { self.room = room }
+
+    // MARK: スタンプの画面
+
+    func showStickers() {
+        isStamping = true
+        dock.openPanel()
+    }
+
+    func hideStickers() {
+        guard isStamping || dock.showsPanel else { return }
+        isStamping = false
+        dock.closePanel()
+    }
+
+    /// 文字を打ち始めた。スタンプの画面は、キーボードの後ろに隠れてから片付く
+    func beginTyping() {
+        guard isStamping else { return }
+        isStamping = false
+        Task {
+            // 外付けのキーボードだと、画面のキーボードは出ない
+            try? await Task.sleep(for: .milliseconds(700))
+            if dock.keyboard < 1, !isStamping { dock.closePanel() }
+        }
+    }
+
+    // MARK: 「@」
+
+    /// 打ちかけの「@」を、選んだルームの名前にする
+    func mention(_ room: Room) {
+        guard let typing = Mention.typing(in: text) else { return }
+        text.replaceSubrange(typing.range, with: "@\(room.name) ")
+    }
+
+    // MARK: 送る
 
     var cleanText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -84,7 +121,12 @@ final class Talk {
             cancelMode()
             return
         }
-        post(text: text, way: way)
+        var way = way
+        if case .reply(let line) = mode {
+            way.reply = line.id
+            set(nil)
+        }
+        withAnimation { store.say(text, in: room, way: way) }
         self.text = ""
     }
 
@@ -99,7 +141,7 @@ final class Talk {
 
     /// group は、一度に選んだ写真のまとまり
     func post(photo raw: Data, group: String? = nil) async {
-        guard let photo = await Files.photo(raw) else {
+        guard let photo = await Files.photo(raw, Prefs.now.quality) else {
             store.notice = "写真を読み込めませんでした。"
             return
         }

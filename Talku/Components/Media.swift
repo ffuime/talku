@@ -113,10 +113,14 @@ struct VoiceView: View {
 
 private struct PlaceView: View {
     let line: Line
-    @State private var map: UIImage?
+    /// 長押しのメニューでも、描き直さずに同じ絵を出す
+    private static let maps = NSCache<NSString, UIImage>()
+    @State private var loaded: UIImage?
     @Environment(\.colorScheme) private var scheme
 
     private static let size = CGSize(width: 230, height: 140)
+    private var mapKey: NSString { "\(point.latitude) \(point.longitude) \(scheme == .dark)" as NSString }
+    private var map: UIImage? { Self.maps.object(forKey: mapKey) ?? loaded }
     private var point: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: line.data.lat ?? 0, longitude: line.data.lng ?? 0) }
 
     var body: some View {
@@ -137,18 +141,22 @@ private struct PlaceView: View {
                 }
             }
             .frame(width: Self.size.width, alignment: .leading)
-            .background(Color.primary.opacity(0.09))
+            .foregroundStyle(Color.partnerBubbleText)
+            .background(Color.partnerBubble)
             .clipShape(.rect(cornerRadius: 18))
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("場所 \(line.data.name ?? "")")
         .task(id: scheme) {
+            if Self.maps.object(forKey: mapKey) != nil { return }
             let options = MKMapSnapshotter.Options()
             options.region = MKCoordinateRegion(center: point, latitudinalMeters: 500, longitudinalMeters: 500)
             options.size = Self.size
             options.traitCollection = UITraitCollection(userInterfaceStyle: scheme == .dark ? .dark : .light)
-            map = try? await MKMapSnapshotter(options: options).start().image
+            guard let image = try? await MKMapSnapshotter(options: options).start().image else { return }
+            Self.maps.setObject(image, forKey: mapKey)
+            loaded = image
         }
     }
 }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-enum Tint: String, CaseIterable, Identifiable {
+enum Tint: String, Codable, CaseIterable, Identifiable {
     case red, coral, orange, amber, yellow, lime, green, forest, mint, teal, cyan, sky, brand, blue, navy, indigo,
          lavender, purple, magenta, pink, rose, wine, brown, caramel, sand, olive, slate, gray, ink
 

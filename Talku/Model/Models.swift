@@ -10,8 +10,26 @@ struct Person: Codable, Identifiable, Equatable {
     var note: Note?
     var status: Status?
     var notifies = false
+    /// 知らせの受け取り方。自分の分だけ届く
+    var alerts: Alerts?
 
     var color: Tint { Tint(rawValue: tint) ?? .brand }
+}
+
+/// 知らせの受け取り方
+struct Alerts: Codable, Equatable {
+    /// 音を鳴らさない時間。0時からの分で表す
+    struct Quiet: Codable, Equatable {
+        var from = 23 * 60
+        var to = 7 * 60
+    }
+
+    var message = true, note = true, status = true, date = true
+    /// 通知に中身を出す
+    var body = true
+    var quiet: Quiet?
+    /// Barkの音の名前。nil ならいつもの音
+    var sound: String?
 }
 
 /// つぶやき。24時間で消える
@@ -48,6 +66,7 @@ struct Op: Codable {
     var silent: Bool?, value: Bool?, yearly: Bool?
     /// 1970年からのミリ秒
     var due: Int?
+    var message: Bool?, note: Bool?, status: Bool?, date: Bool?, body: Bool?, quiet: Alerts.Quiet?, sound: String?
     /// 先に送るファイルの名前。送り終わったら消す
     var upload: String?
 }
@@ -78,6 +97,50 @@ struct MessageData: Codable, Equatable {
     var icon: String?, tint: String?
     /// 一度に選んで送った写真のまとまり
     var group: String?
+    /// 文の中の「@ルーム名」
+    var mentions: [Mention]?
+    /// ほかのルームから「@」で一緒に送られたもの。元のルームの番号
+    var from: String?
+}
+
+/// 文の中の「@ルーム名」が、どのルームのことか。あとで名前が変わっても、そのルームを指す
+struct Mention: Codable, Equatable {
+    let room: String
+    let name: String
+
+    /// 文の中の「@ルーム名」を探す。長い名前から先に当てる
+    static func find(in text: String, _ rooms: [Mention]) -> [(range: Range<String.Index>, mention: Mention)] {
+        let rooms = rooms.filter { !$0.name.isEmpty }.sorted { $0.name.count > $1.name.count }
+        var found: [(Range<String.Index>, Mention)] = [], start = text.startIndex
+        while let at = text[start...].firstIndex(where: { $0 == "@" || $0 == "＠" }) {
+            let rest = text[text.index(after: at)...]
+            if let hit = rooms.first(where: { rest.hasPrefix($0.name) }) {
+                let end = text.index(rest.startIndex, offsetBy: hit.name.count)
+                found.append((at..<end, hit))
+                start = end
+            } else { start = rest.startIndex }
+        }
+        return found.map { (range: $0.0, mention: $0.1) }
+    }
+
+    /// 打ちかけの「@」のあとの文字。メールアドレスのように、英数字に続くものは違う
+    static func typing(in text: String) -> (range: Range<String.Index>, query: String)? {
+        guard let at = text.lastIndex(where: { $0 == "@" || $0 == "＠" }) else { return nil }
+        let rest = text[text.index(after: at)...]
+        guard rest.count <= 30, !rest.contains(where: \.isWhitespace) else { return nil }
+        if at > text.startIndex, let before = text[text.index(before: at)].unicodeScalars.first, before.isASCII, before.properties.isAlphabetic || before.properties.numericType != nil { return nil }
+        return (at..<text.endIndex, String(rest))
+    }
+
+    /// そのルームへ送る分の文。頭と終わりにある、そのルームあての「@」は要らないので外す
+    static func copy(_ text: String, for room: String, _ mentions: [Mention]) -> String {
+        var result = text
+        while let hit = find(in: result, mentions).first(where: { $0.mention.room == room && (result[..<$0.range.lowerBound].allSatisfy(\.isWhitespace) || result[$0.range.upperBound...].allSatisfy(\.isWhitespace)) }) {
+            result.removeSubrange(hit.range)
+            result = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return result.isEmpty ? text : result
+    }
 }
 
 /// 2人で使う、自分たちのスタンプ

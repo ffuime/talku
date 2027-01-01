@@ -56,20 +56,26 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
         shot("01-home")
 
-        // 左へ払うと編集・非表示・削除
+        // 左へ払うと非表示・削除
         drag(row("ちょいメモ"), from: 0.7, to: 0.35)
         XCTAssertTrue(app.buttons["削除"].waitForExistence(timeout: 5))
         shot("02-swipe-left")
+        XCTAssertFalse(app.buttons["編集"].exists)
+        drag(row("ちょいメモ"), from: 0.2, to: 0.6)
+        XCTAssertTrue(app.buttons["削除"].waitForNonExistence(timeout: 5))
+
+        // 右へ払うと既読・ピン留め・編集
+        drag(row("ちょいメモ"), from: 0.25, to: 0.7)
+        XCTAssertTrue(app.buttons["編集"].waitForExistence(timeout: 5))
+        shot("04-swipe-right")
         app.buttons["編集"].firstMatch.tap()
         XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 5))
         shot("03-editor")
         app.buttons["閉じる"].firstMatch.tap()
         XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
 
-        // 右へ払うと既読・ピン留め
-        drag(row("ちょいメモ"), from: 0.25, to: 0.6)
+        drag(row("ちょいメモ"), from: 0.25, to: 0.7)
         XCTAssertTrue(app.buttons["既読"].waitForExistence(timeout: 5))
-        shot("04-swipe-right")
         app.buttons["既読"].firstMatch.tap()
 
         // 払いきって削除。やめたら戻る
@@ -123,6 +129,7 @@ final class TalkuUITests: XCTestCase {
         shot("21-keyboard")
         // キーボードのすぐ上に、最後のメッセージが見えている
         let last = text("中で待ってて").frame
+        XCTAssertEqual(last.maxX, app.frame.width - 24, accuracy: 6)
         XCTAssertTrue(last.maxY < field.frame.minY + 4 && last.maxY > app.frame.height * 0.35, "\(last)")
         field.typeText("good\nmorning")
         shot("22-typing")
@@ -140,6 +147,73 @@ final class TalkuUITests: XCTestCase {
         row("ヒミツのこと").tap()
         XCTAssertTrue(text("誰にも言わないでね").waitForExistence(timeout: 5))
         shot("26-locked-room")
+    }
+
+    /// 設定の中で、見える所まで送ってから押す
+    private func open(_ title: String) {
+        let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        for _ in 0..<8 where !(item.exists && item.isHittable && item.frame.maxY < app.frame.height - 40) { app.swipeUp(velocity: .slow) }
+        item.tap()
+    }
+
+    /// 「@」で選んだルームにも届き、行き来できる
+    func testMention() {
+        launch()
+        XCTAssertTrue(row("ちょいメモ").waitForExistence(timeout: 30))
+        row("ちょいメモ").tap()
+        let field = app.descendants(matching: .any)["message-text"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        field.typeText("@")
+        XCTAssertTrue(app.buttons["@旅行の計画"].waitForExistence(timeout: 5))
+        shot("90-mention")
+        app.buttons["@旅行の計画"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["@旅行の計画"].waitForNonExistence(timeout: 5))
+        field.typeText("hotel")
+        app.buttons["送信"].firstMatch.tap()
+        let sent = text("@旅行の計画 hotel")
+        XCTAssertTrue(sent.waitForExistence(timeout: 5))
+        shot("91-mention-sent")
+        // 半分だけ下げると戻り、下まで引くと閉じる
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.03, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 290)), withVelocity: .slow, thenHoldForDuration: 0.1)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        shot("92-keyboard-closed")
+        sent.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.4)).tap()
+        XCTAssertTrue(text("@ちょいメモより").waitForExistence(timeout: 8))
+        shot("93-mention-room")
+        text("@ちょいメモより").tap()
+        XCTAssertTrue(sent.waitForExistence(timeout: 8))
+        shot("94-mention-back")
+    }
+
+    /// 細かい設定
+    func testSettings() {
+        launch()
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+        app.buttons["設定"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
+        func visit(_ title: String, _ shotName: String, _ check: () -> Void = {}) {
+            open(title)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
+            check()
+            shot(shotName)
+            app.navigationBars[title].buttons.firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 5))
+        }
+        visit("トーク", "a1-talk") { app.buttons["ラベンダー"].firstMatch.tap() }
+        visit("背景", "a2-backdrop") { app.buttons["アオゾラ"].firstMatch.tap() }
+        visit("お知らせ", "a3-alerts") { app.switches["音を鳴らさない"].firstMatch.switches.firstMatch.tap() }
+        visit("リアクション", "a4-reactions")
+        shot("a5-settings-middle")
+        visit("容量", "a6-storage") { XCTAssertTrue(text("メッセージ").waitForExistence(timeout: 5)) }
+        app.swipeUp()
+        shot("a7-settings-bottom")
+        app.buttons["閉じる"].firstMatch.tap()
+        row("メイン").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 5))
+        shot("a8-room")
     }
 
     private func menu(_ element: XCUIElement) { element.press(forDuration: 1.1) }
@@ -167,7 +241,9 @@ final class TalkuUITests: XCTestCase {
         shot("55-replied")
 
         // 下へ払うと、キーボードが閉じる
-        field.swipeDown()
+        // 入力欄は低いので swipeDown() では動く距離が足りず、押しただけになる
+        let start = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.03, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 140)))
         XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
         let mine = text("2日目に行こう")
         reveal(mine)

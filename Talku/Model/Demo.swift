@@ -26,7 +26,7 @@ import SwiftUI
         let context = container.mainContext
         Guard.shared.alwaysPasses = true
         // 見た目の設定が、前の回から残らないようにする
-        for key in ["look.mode", "look.light", "look.dark", "look.font"] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in ["look.mode", "look.light", "look.dark", "look.font", Prefs.key] { UserDefaults.standard.removeObject(forKey: key) }
         // -server を渡すと、見本は入れずに手元のサーバーへつなぐ
         if let server = UserDefaults.standard.string(forKey: "server").flatMap({ URL(string: $0) }) {
             Store.shared.start(context, file: nil, server: server)

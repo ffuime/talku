@@ -1,4 +1,5 @@
 import PhotosUI
+import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -12,8 +13,6 @@ struct InputBar: View {
     @State private var isShooting = false
     @State private var isPickingFile = false
     @State private var recorder = Recorder()
-    /// スタンプの画面を、キーボードと同じ高さにするために覚えておく
-    @AppStorage(StickerPanel.heightKey) private var keyboardHeight = 300.0
 
     private static let height: CGFloat = 50
 
@@ -33,34 +32,16 @@ struct InputBar: View {
                 .padding(.vertical, 8)
             }
         }
-        // 下へ払うと、キーボードやスタンプの画面を閉じる
-        .gesture(SwipeDown { putAway() })
+        // 下へ引くと、キーボードやスタンプの画面が指について下がる
+        .background { BarDrag(dock: talk.dock) { putAway() } }
         .animation(.snappy(duration: 0.22), value: isEmpty)
         .animation(.snappy(duration: 0.22), value: isFocused)
         .onChange(of: isFocused) {
-            // ふつうはキーボードが出るときに入れ替える。外付けのキーボードだと出ないので、ここで閉じる
-            guard isFocused, talk.isStamping else { return }
-            Task {
-                try? await Task.sleep(for: .milliseconds(500))
-                if isFocused, talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } }
-            }
+            if isFocused { talk.beginTyping() }
         }
         .onChange(of: talk.focus) { isFocused = true }
         // シートを閉じたあとに、キーボードが戻ってきて隠さないようにする
         .onChange(of: talk.sheet?.id) { if talk.sheet != nil { isFocused = false } }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { note in
-            guard let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
-            // キーボードの高さには、下の余白も入っている
-            let bottom = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.safeAreaInsets.bottom ?? 0
-            guard frame.height > 200 else { return }
-            let height = frame.height - bottom
-            if abs(keyboardHeight - height) > 1 { keyboardHeight = height }
-            // キーボードと同じ速さで引っ込めると、入力欄の高さが動かない
-            if talk.isStamping {
-                let seconds = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double ?? 0.25
-                withAnimation(.easeOut(duration: seconds)) { talk.isStamping = false }
-            }
-        }
         .photosPicker(isPresented: $isPickingPhotos, selection: $photos, maxSelectionCount: 20, selectionBehavior: .ordered, matching: .images)
         .onChange(of: photos) {
             let picked = photos
@@ -99,7 +80,7 @@ struct InputBar: View {
                 Button { isPickingFile = true } label: { Label("ファイル", image: "q-file") }
                 Button {
                     isFocused = false
-                    talk.isStamping = false
+                    talk.hideStickers()
                     Task { await recorder.begin() }
                 } label: { Label("ボイスメッセージ", image: "q-mic") }
                 Button { talk.sheet = .place } label: { Label("場所", image: "q-map-pin") }
@@ -144,6 +125,8 @@ struct InputBar: View {
                 .font(.ui(.body))
                 .lineLimit(1...7)
                 .focused($isFocused)
+                .submitLabel(Prefs.now.returnSends ? .send : .return)
+                .onChange(of: talk.text) { sendOnReturn($0, $1) }
                 .padding(.leading, 18)
                 // 日本語を入れると1行が少し高くなる。それでも枠の高さが変わらないように、余白は小さめにしておく
                 .padding(.vertical, 10)
@@ -165,15 +148,22 @@ struct InputBar: View {
 
     private func putAway() {
         if isFocused { isFocused = false }
-        if talk.isStamping { withAnimation(.snappy(duration: 0.25)) { talk.isStamping = false } }
+        talk.hideStickers()
+    }
+
+    /// 改行キーで送る設定のとき。改行が1つだけ増えたら、それを取って送る
+    private func sendOnReturn(_ old: String, _ new: String) {
+        guard Prefs.now.returnSends, new.count == old.count + 1, new.count(where: \.isNewline) == old.count(where: \.isNewline) + 1 else { return }
+        talk.text = old
+        talk.send()
     }
 
     private func toggleStickers() {
         if talk.isStamping {
             isFocused = true
         } else {
+            talk.showStickers()
             isFocused = false
-            withAnimation(.snappy(duration: 0.25)) { talk.isStamping = true }
         }
     }
 
@@ -202,7 +192,9 @@ struct InputBar: View {
     }
 
     private func sendLabel(_ icon: String) -> some View {
-        QIcon(name: icon, style: icon == "send" ? .fill : .outline, size: 21)
+        // 紙飛行機は右上に重みがあるので、形の重心が丸の真ん中に来るようにずらす
+        QIcon(name: icon, style: icon == "send" ? .fill : .outline, size: icon == "send" ? 23 : 21)
+            .offset(x: icon == "send" ? -1.7 : 0, y: icon == "send" ? 1.5 : 0)
             .foregroundStyle(.white)
             .frame(width: 40, height: 40)
             .background(Color.brandFill, in: .circle)
@@ -275,43 +267,57 @@ struct InputBar: View {
     }
 }
 
-/// 下へ払う動き。入力欄の上から払うと SwiftUI の DragGesture には届かないので、UIKitで受け取る
-private struct SwipeDown: UIGestureRecognizerRepresentable {
-    let action: () -> Void
+/// 「@」のあとに続くルームを、入力欄のすぐ上に並べる
+struct MentionList: View {
+    private static let rowHeight: CGFloat = 50
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-            guard let pan = recognizer as? UIPanGestureRecognizer, let view = pan.view else { return false }
-            let speed = pan.velocity(in: view)
-            guard speed.y > 0, speed.y > abs(speed.x) * 1.3 else { return false }
-            // 長い文を上へ戻しているあいだは閉じない
-            var touched = view.hitTest(pan.location(in: view), with: nil)
-            while let current = touched {
-                if let text = current as? UITextView, text.contentOffset.y > 1 { return false }
-                touched = current.superview
+    let talk: Talk
+    @Query private var rooms: [Room]
+
+    private var found: [Room] {
+        guard talk.mode?.isEditing != true, let query = Mention.typing(in: talk.text)?.query.searchKey else { return [] }
+        return Room.sorted(rooms.filter { $0.id != talk.room.id && !$0.isHidden && (query.isEmpty || $0.name.searchKey.contains(query)) })
+    }
+
+    var body: some View {
+        let found = found
+        VStack {
+            if !found.isEmpty {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(found) { room in
+                            Button { talk.mention(room) } label: {
+                                HStack(spacing: 12) {
+                                    RoomIcon(icon: room.icon, tint: room.tint, size: 32)
+                                    Text("@\(room.name)").font(.ui(.body, .medium)).lineLimit(1)
+                                    if room.isLocked { QIcon(name: "lock-4", style: .fill, size: 14).foregroundStyle(.tertiary) }
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(height: Self.rowHeight)
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("@\(room.name)")
+                        }
+                    }
+                    .padding(.vertical, 6)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+                .frame(height: min(3.5, CGFloat(found.count)) * Self.rowHeight + 12)
+                .clipShape(.rect(cornerRadius: 25))
+                .glassEffect(.regular, in: .rect(cornerRadius: 25))
+                .padding(.horizontal, 12)
+                .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
             }
-            return true
         }
-
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+        .animation(.snappy(duration: 0.22), value: found.map(\.id))
     }
-
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
-
-    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
-        let pan = UIPanGestureRecognizer()
-        pan.maximumNumberOfTouches = 1
-        pan.delegate = context.coordinator
-        return pan
-    }
-
-    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) { if pan.state == .began { action() } }
 }
 
 /// キーボードの代わりに出る、スタンプの一覧
 struct StickerPanel: View {
-    static let heightKey = "keyboard.height"
-
     let talk: Talk
 
     private let store = Store.shared

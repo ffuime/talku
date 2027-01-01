@@ -10,7 +10,8 @@ const out = path.join(root, 'Talku/Assets.xcassets/Qicons');
 
 const ui = `settings plus cursor check close pencil pin pin-off trash eye eye-off mail-open bell bell-2 bell-off lock-4 unlock
 more-horizontal send copy chevron-down user user-plus refresh upload image key search search-2 clock external-link hourglass
-calendar-heart calendar-clock download reply bookmark thread undo mic camera file map-pin smile-plus palette text keyboard images cat`;
+calendar-heart calendar-clock download reply bookmark thread undo mic camera file map-pin smile-plus smile palette text keyboard images cat
+chevron-left chevron-right message-dots message-heart sliders click corner-down-left smartphone hard-drive check-double user-clock bell-ring moon`;
 // スワイプの操作に使う
 const filled = `mail-open pin pin-off pencil eye-off trash lock-4 send bell-off check-circle cat play pause bookmark file map-pin reply`;
 // 状況。ライブアクティビティでも使うので、Shared に置く

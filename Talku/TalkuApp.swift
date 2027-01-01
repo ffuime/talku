@@ -47,6 +47,7 @@ struct RootView: View {
     @State private var invited = ""
     @State private var isShowingDates = false
     @State private var note = NoteStage()
+    private let hold = HoldStage.shared
 
     var body: some View {
         Group {
@@ -54,10 +55,11 @@ struct RootView: View {
                 NavigationStack(path: $path) {
                     HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
                         .ignoresSafeArea(.keyboard)
-                        .navigationDestination(for: String.self) { RoomDestination(id: $0) }
+                        .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
                 }
-                .accessibilityHidden(note.isOpen)
+                .accessibilityHidden(note.isOpen || hold.item != nil)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
+                .overlay { if let item = hold.item { HoldOverlay(item: item).id(item.line.id) } }
             } else {
                 StartScreen(code: $invited)
             }
@@ -66,22 +68,38 @@ struct RootView: View {
             Button("OK") {}
         }
         .environment(\.font, Look.shared.font == .system ? nil : .ui(.body))
+        // 文の中の「@ルーム名」を押したときは、アプリの外へ出ずに移る
+        .environment(\.openURL, OpenURLAction { url in
+            guard url.scheme == "talku" else { return .systemAction }
+            openURL(url)
+            return .handled
+        })
         .onOpenURL(perform: openURL)
         .onChange(of: phase, initial: true) {
             switch phase {
             case .active:
                 Look.shared.apply()
                 store.connect()
-            case .background: leave()
-            default: break
+                Gate.shared.enter()
+            case .background:
+                leave()
+                Gate.shared.leave()
+            default: Gate.shared.cover()
             }
         }
+        .onAppear { Rooms.open = { id in if let room = store.room(id) { Task { await move(to: room) } } } }
         .onChange(of: store.isOn) { if !store.isOn { path = [] } }
     }
 
     private func open(_ room: Room) async {
         guard path.last != room.id, await Guard.shared.open(room) else { return }
         path = [room.id]
+    }
+
+    /// 別のルームへ移る。「戻る」で元のルームに帰れるように、上に重ねる
+    private func move(to room: Room) async {
+        guard path.last != room.id, await Guard.shared.open(room) else { return }
+        if let index = path.firstIndex(of: room.id) { path.removeSubrange((index + 1)...) } else { path.append(room.id) }
     }
 
     private func openURL(_ url: URL) {
@@ -94,7 +112,7 @@ struct RootView: View {
             let id = url.lastPathComponent
             Task {
                 if store.room(id) == nil { await store.sync() }
-                if let room = store.room(id) { await open(room) }
+                if let room = store.room(id) { await path.isEmpty ? open(room) : move(to: room) }
             }
         case "dates":
             path = []
@@ -105,7 +123,7 @@ struct RootView: View {
 
     private func leave() {
         store.disconnect()
-        if let id = path.last, store.room(id)?.isLocked == true { path = [] }
+        if path.contains(where: { store.room($0)?.isLocked == true }) { path = [] }
         Guard.shared.closeAll()
         // 送りかけのものを、止められる前に送り切る
         let task = UIApplication.shared.beginBackgroundTask()

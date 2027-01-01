@@ -187,6 +187,7 @@ struct HomeScreen: View {
                     Button { withAnimation { store.read(room) } } label: { Label("既読", image: "q-mail-open-fill") }.tint(.cyan)
                 }
                 pinButton(room, style: "-fill").tint(.orange)
+                Button { editor = .edit(room) } label: { Label("編集", image: "q-pencil-fill") }.tint(.indigo)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
@@ -200,7 +201,6 @@ struct HomeScreen: View {
                 }
                 .tint(.red)
                 Button { withAnimation { store.setHidden([room], true) } } label: { Label("非表示", image: "q-eye-off-fill") }.tint(.gray)
-                Button { editor = .edit(room) } label: { Label("編集", image: "q-pencil-fill") }.tint(.orange)
             }
         }
         .background { RoomPeek(room: room, isOn: selection == nil) { menu(room) } open: { open(room) } }

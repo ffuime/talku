@@ -46,6 +46,23 @@ import Vision
         return await task.value
     }
 
+    /// 取り直せるものの大きさ
+    nonisolated static func cacheSize() async -> Int {
+        await Task.detached {
+            var total = 0
+            for case let url as URL in FileManager.default.enumerator(at: URL.cachesDirectory, includingPropertiesForKeys: [.fileSizeKey])?.allObjects ?? [] {
+                total += (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            }
+            return total
+        }.value
+    }
+
+    static func clearCache() {
+        try? FileManager.default.removeItem(at: cacheFolder)
+        URLCache.shared.removeAllCachedResponses()
+        images.removeAllObjects()
+    }
+
     static func cached(_ key: String, _ maxPixel: CGFloat) -> UIImage? { images.object(forKey: "\(key)@\(Int(maxPixel))" as NSString) }
 
     static func image(_ key: String, maxPixel: CGFloat) async -> UIImage? {
@@ -59,11 +76,11 @@ import Vision
         return image
     }
 
-    /// 送る前に長辺2048pxのJPEGへ縮める。位置情報などの付加情報も落ちる
-    nonisolated static func photo(_ data: Data) async -> (data: Data, size: CGSize)? {
+    /// 送る前に、設定した細かさのJPEGへ縮める。位置情報などの付加情報も落ちる
+    nonisolated static func photo(_ data: Data, _ quality: Prefs.Quality) async -> (data: Data, size: CGSize)? {
         await Task.detached(priority: .userInitiated) { () -> (data: Data, size: CGSize)? in
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, 2048),
-                  let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: 0.82) else { return nil }
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, quality.pixel),
+                  let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: quality.jpeg) else { return nil }
             return (jpeg, CGSize(width: image.width, height: image.height))
         }.value
     }

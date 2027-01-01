@@ -170,7 +170,7 @@ struct NoteComposer: View {
             isFocused = true
         }
         .onChange(of: text) { if text.count > Note.limit { text = String(text.prefix(Note.limit)) } }
-        .sensoryFeedback(.impact, trigger: isPicking) { _, isOn in isOn }
+        .sensoryFeedback(.impact, trigger: isPicking) { _, isOn in isOn && Prefs.now.vibrates }
         .sheet(isPresented: $isPicking, onDismiss: { isFocused = true }) {
             EmojiSheet(selected: emoji, canClear: true) { emoji = $0 }
         }
