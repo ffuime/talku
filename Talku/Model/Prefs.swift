@@ -79,19 +79,19 @@ final class Prefs {
 @MainActor extension Color {
     /// 自分の吹き出し
     static var bubble: Color { Prefs.now.bubble?.color ?? .brandFill }
-    static var bubbleText: Color { Prefs.now.bubble?.ink ?? .white }
+    static var bubbleText: Color { Prefs.now.bubble?.textColor ?? .white }
     /// 相手の吹き出し。背景が透けると読みにくいので、薄い色を混ぜた不透明な色にする
     static var partnerBubble: Color {
         if let tint = Prefs.now.partnerBubble { return tint.color }
         let light = Look.shared.light.page, dark = Look.shared.dark.page
         return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark).mixed(.white, 0.14) : UIColor(hex: light).mixed(.black, 0.085) })
     }
-    static var partnerBubbleText: Color { Prefs.now.partnerBubble?.ink ?? .primary }
+    static var partnerBubbleText: Color { Prefs.now.partnerBubble?.textColor ?? .primary }
 }
 
 extension Tint {
     /// この色の面に載せる文字の色
-    var ink: Color { Color(uiColor: UIColor { UIColor(onColor($0.userInterfaceStyle == .dark ? .dark : .light)) }) }
+    var textColor: Color { Color(uiColor: UIColor { UIColor(onColor($0.userInterfaceStyle == .dark ? .dark : .light)) }) }
 }
 
 extension UIColor {

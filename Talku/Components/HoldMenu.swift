@@ -67,7 +67,7 @@ final class HoldStage {
 
 /// 部品が画面のどこにあるかを、いつでも測れるようにする目印
 private struct AnchorView: UIViewRepresentable {
-    final class Box {
+    @MainActor final class Box {
         weak var view: UIView?
         var frame: CGRect? { view.flatMap { $0.window == nil ? nil : $0.convert($0.bounds, to: nil) } }
     }
