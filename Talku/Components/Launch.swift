@@ -50,10 +50,23 @@ struct Flight {
     }
 }
 
+/// 飛び出してからの時間。描くのが間に合わなくても、途中の形を飛ばさない
+private final class FlightClock {
+    private var last: Date?
+    private var elapsed = 0.0
+
+    func tick(_ now: Date) -> Double {
+        if let last { elapsed += min(max(0, now.timeIntervalSince(last)), 1.0 / 40) }
+        last = now
+        return elapsed
+    }
+}
+
 /// 送ったばかりの吹き出しを、入力欄から飛び出させる
 struct Launched<Bubble: View>: View {
     @State private var launch: Launch?
-    @State private var flights = 0
+    @State private var clock = FlightClock()
+    @State private var isDone = false
     private let bubble: (_ launch: Launch?, _ stretch: Double) -> Bubble
 
     init(_ launch: Launch?, @ViewBuilder bubble: @escaping (_ launch: Launch?, _ stretch: Double) -> Bubble) {
@@ -62,15 +75,24 @@ struct Launched<Bubble: View>: View {
     }
 
     var body: some View {
-        let launch = self.launch
-        KeyframeAnimator(initialValue: Flight.start(launch), trigger: flights) { flight in
-            bubble(launch, flight.stretch)
-                .scaleEffect(flight.scale, anchor: .trailing)
-                .visualEffect { view, place in
-                    let frame = place.frame(in: .global), field = flight.depth == 0 ? frame : launch?.field ?? frame
-                    return view.offset(x: (field.maxX - frame.maxX) * flight.depth, y: (field.midY - frame.midY) * flight.depth)
-                }
-        } keyframes: { _ in Flight.path(launch) }
-        .onAppear { if launch != nil, flights == 0 { flights = 1 } }
+        if let launch {
+            let path = KeyframeTimeline(initialValue: Flight.start(launch)) { Flight.path(launch) }
+            TimelineView(.animation(paused: isDone)) { context in
+                let time = clock.tick(context.date), hasLanded = isDone || time >= path.duration
+                flying(launch, hasLanded ? .rest : path.value(time: time))
+                    .onChange(of: hasLanded) { if hasLanded { isDone = true } }
+            }
+        } else {
+            bubble(nil, 0)
+        }
+    }
+
+    private func flying(_ launch: Launch, _ flight: Flight) -> some View {
+        bubble(launch, flight.stretch)
+            .scaleEffect(flight.scale, anchor: .trailing)
+            .visualEffect { view, place in
+                let frame = place.frame(in: .global), field = flight.depth == 0 ? frame : launch.field
+                return view.offset(x: (field.maxX - frame.maxX) * flight.depth, y: (field.midY - frame.midY) * flight.depth)
+            }
     }
 }

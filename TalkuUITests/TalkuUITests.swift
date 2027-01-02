@@ -155,6 +155,14 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(text("morning").waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["送信"].waitForNonExistence(timeout: 5))
         shot("23-sent")
+        // 続けて送ると、前の吹き出しのしっぽが消えて、角がつながる
+        for (text, name) in [("ok", "23-sent-second"), ("see you", "23-sent-third")] {
+            field.typeText(text)
+            app.buttons["送信"].firstMatch.tap()
+            XCTAssertTrue(self.text(text).waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["送信"].waitForNonExistence(timeout: 5))
+            shot(name)
+        }
         app.swipeDown(velocity: .fast)
         app.swipeDown(velocity: .fast)
         shot("24-scrolled")
