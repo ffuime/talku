@@ -21,15 +21,17 @@ struct FogText: View {
     let color: Color
     /// 霧のあいだはリンクを外すので、代わりに付ける色
     let accent: Color
+    let open: () -> Void
     @State private var phase: Phase
     @State private var isSeen = true
 
     /// startsClear は、送った瞬間だけ true。文字のまま飛び出してから、霧になる
-    init(line: Line, text: AttributedString, color: Color, accent: Color, startsClear: Bool) {
+    init(line: Line, text: AttributedString, color: Color, accent: Color, startsClear: Bool, open: @escaping () -> Void) {
         self.line = line
         self.text = text
         self.color = color
         self.accent = accent
+        self.open = open
         _phase = State(initialValue: !line.isSealed ? .clear : startsClear ? .fading(Date().addingTimeInterval(0.55)) : .still)
     }
 
@@ -51,10 +53,18 @@ struct FogText: View {
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !isSeen)) { context in
                 Text(unlinked).textRenderer(Fog(clear: clear(context.date), time: context.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1000), color: color))
             }
+            // 粒が吹き出しからはみ出さないように、端をぼかして切る
+            .mask { Rectangle().padding(.horizontal, -9).padding(.vertical, -5).blur(radius: 2) }
             .onScrollVisibilityChange(threshold: 0.01) { isSeen = $0 }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(line.isSealed ? "隠されたメッセージ" : line.text)
-            .accessibilityAddTraits(line.isSealed ? .isButton : [])
+            // 中の文は、読み上げからも隠す
+            .accessibilityHidden(true)
+            .overlay {
+                Color.clear
+                    .accessibilityElement()
+                    .accessibilityLabel(line.isSealed ? "隠されたメッセージ" : line.text)
+                    .accessibilityAddTraits(line.isSealed ? .isButton : [])
+                    .accessibilityAction { if line.isSealed { open() } }
+            }
         }
     }
 
@@ -136,15 +146,15 @@ private struct Fog: TextRenderer {
             mist.addEllipse(in: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
         }
         var soft = context
-        soft.opacity = 0.2 * (1 - clear)
-        soft.addFilter(.blur(radius: 6))
+        soft.opacity = 0.24 * (1 - clear)
+        soft.addFilter(.blur(radius: 7))
         soft.fill(mist, with: .color(color))
     }
 
     private func drawGrains(_ glyphs: [Text.Layout.RunSlice], _ context: GraphicsContext) {
         var paths = Array(repeating: Path(), count: Self.levels)
         // 長い文でも重くならないように、粒の数に上限を付ける
-        let each = max(1, min(16, 1500 / glyphs.count)), step = max(1, glyphs.count / 1500)
+        let each = max(1, min(34, 2000 / glyphs.count)), step = max(1, glyphs.count / 2000)
         for index in stride(from: 0, to: glyphs.count, by: step) {
             let box = glyphs[index].typographicBounds.rect, fog = 1 - progress(index, glyphs.count)
             guard box.width > 1, fog > 0.01 else { continue }
@@ -154,14 +164,14 @@ private struct Fog: TextRenderer {
                 let reach = (3 + Self.random(key, 3) * 7) * (0.35 + 0.65 * fog)
                 let x = box.minX + Self.random(key, 4) * box.width + sin(time * speed + phase) * reach
                 let y = box.minY + (0.12 + Self.random(key, 5) * 0.8) * box.height + cos(time * speed * 0.8 + phase * 2) * reach * 0.5
-                let size = 0.9 + Self.random(key, 6) * 1.3
+                let size = 0.55 + Self.random(key, 6) * 0.75
                 let glow = 0.25 + 0.75 * abs(sin(time * (0.6 + speed) + phase * 3))
                 let level = min(Self.levels - 1, Int(glow * fog * Double(Self.levels)))
                 paths[level].addEllipse(in: CGRect(x: x - size / 2, y: y - size / 2, width: size, height: size))
             }
         }
         for (level, path) in paths.enumerated() {
-            context.fill(path, with: .color(color.opacity(0.9 * Double(level + 1) / Double(Self.levels))))
+            context.fill(path, with: .color(color.opacity(0.75 * Double(level + 1) / Double(Self.levels))))
         }
     }
 

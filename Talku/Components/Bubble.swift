@@ -420,7 +420,7 @@ struct BubbleView: View {
         case .voice: VoiceView(line: line, isOnColor: isOnColor)
         default:
             FogText(line: line, text: Self.linked(line), color: isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText,
-                    accent: isOnColor ? Color.bubbleText : Prefs.now.partnerBubble == nil || row.isMine ? Color.brand : Color.partnerBubbleText, startsClear: launch != nil)
+                    accent: isOnColor ? Color.bubbleText : Prefs.now.partnerBubble == nil || row.isMine ? Color.brand : Color.partnerBubbleText, startsClear: launch != nil) { talk.unseal(line) }
                 .font(.message)
         }
     }

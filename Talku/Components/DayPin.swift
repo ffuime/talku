@@ -64,7 +64,8 @@ struct DayBadge: View {
                     .contentTransition(.identity)
                     .padding(.horizontal, 12)
                     .padding(.vertical, DayPin.inset)
-                    .glassEffect(.regular, in: .capsule)
+                    // 後ろを通る文字と重なっても読めるように、少しだけ地の色を足す
+                    .glassEffect(.regular.tint(Color.page.opacity(0.5)), in: .capsule)
                     .padding(.top, 4)
                     .offset(y: -pin.push)
                     .opacity(1 - pin.push / DayPin.tail)
