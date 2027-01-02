@@ -275,6 +275,18 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         let isLifted = picture.window != nil
         guard let window = picture.window ?? scroll?.window, isLifted || ticks > 6 else { return }
         let isNew = view.window == nil
+        if ticks == 90 {
+            var up: UIView? = picture
+            while let v = up { NSLog("TREE up \(type(of: v)) \(v.convert(v.bounds, to: nil)) alpha \(v.alpha) hidden \(v.isHidden) t \(v.transform)"); up = v.superview }
+            func walk(_ v: UIView, _ depth: Int) {
+                guard depth < 14 else { return }
+                let name = String(describing: type(of: v))
+                NSLog("TREE \(depth) \(name) \(v.convert(v.bounds, to: nil)) \(v === picture ? "PICTURE" : "") sub \(v.subviews.count) layer \(type(of: v.layer))")
+                if name.contains("Hosting") || name.contains("Scroll") { return }
+                v.subviews.forEach { walk($0, depth + 1) }
+            }
+            for w in (window.windowScene?.windows ?? []) { NSLog("TREE window \(type(of: w)) level \(w.windowLevel.rawValue) own \(w === window)"); w.subviews.forEach { walk($0, 1) } }
+        }
         if view.superview !== window || window.subviews.last !== view { window.addSubview(view) }
 
         var bubble: CGRect
