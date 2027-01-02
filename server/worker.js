@@ -1,5 +1,6 @@
 // Talku のサーバー。カップル1組につき Couple を1つ使い、トークの保存・配信と、Barkへの通知を受け持つ
 import { DurableObject } from 'cloudflare:workers'
+import { TINTS } from './tints.js'
 
 const LIMIT = {
   couples: 100, body: 1_000_000, ops: 50, text: 4000, rooms: 200, photo: 200_000, page: 500, scheduled: 100, stickers: 300, dates: 200,
@@ -49,6 +50,14 @@ const isQuiet = ({ quiet }, at = Date.now()) => {
 const tone = (alerts, at) => isQuiet(alerts, at) ? { level: 'passive' } : alerts.sound ? { sound: alerts.sound } : {}
 
 const statusText = ({ kind, label }, end) => kind === 'other' ? `${label}を${end ? '終えました' : '始めました'}` : STATUS[kind][end ? 1 : 0]
+
+const BADGE = { bath: 'bath', move: 'bike', meal: 'utensils', study: 'notebook', free: 'coffee', other: 'shapes' }
+const ICON = /^(room|face|status)-([a-z0-9-]{1,40})-([a-z]{1,30})\.png$/
+/** 通知に出すアイコン。look は room(ルームと記念日)、face(人)、status(状況) */
+const iconOf = (env, look, name, tint) => {
+  const file = `${look}-${name}-${Object.hasOwn(TINTS, tint) ? tint : 'brand'}.png`
+  return ICON.test(file) ? { icon: `${env.HOME}/icon/${file}` } : {}
+}
 
 /** 通知に出す中身 */
 const summary = m => m.kind === 'text' ? (m.text.length > 300 ? `${m.text.slice(0, 300)}…` : m.text) : KINDS[m.kind]
@@ -528,13 +537,13 @@ export class Couple extends DurableObject {
           // 別の状況にもう変わっていたら、古い終了ボタンでは終わらせない
           if (!now || (op.id && op.id !== now.id)) return
           this.sql.exec('UPDATE members SET status = NULL, rev = ? WHERE id = ?', this.nextRev(), me)
-          pushes.push({ type: 'status', text: statusText(now, true) })
+          pushes.push({ type: 'status', kind: now.kind, text: statusText(now, true) })
           return
         }
         need(Object.hasOwn(STATUS, op.kind) && isText(op.id, 36) && UUID.test(op.id) && (op.kind !== 'other' || (isText(op.label, 20) && op.label.trim())))
         const status = { id: op.id, kind: op.kind, label: op.kind === 'other' ? op.label.trim() : null, at: Date.now() }
         this.sql.exec('UPDATE members SET status = ?, rev = ? WHERE id = ?', JSON.stringify(status), this.nextRev(), me)
-        pushes.push({ type: 'status', text: statusText(status, false) })
+        pushes.push({ type: 'status', kind: status.kind, text: statusText(status, false) })
         return
       }
     }
@@ -696,7 +705,7 @@ export class Couple extends DurableObject {
     for (const me of ['1', '2']) if (pushes[me].length) await this.notify(me, pushes[me])
     for (const { bark, alerts } of this.rows('SELECT bark, alerts FROM members WHERE bark IS NOT NULL')) {
       if (!alertsOf(alerts).date) continue
-      for (const title of notices) await this.bark(bark, { title, body: '', group: 'Talku', url: 'talku://dates', ...tone(alertsOf(alerts)) })
+      for (const { title, icon, tint } of notices) await this.bark(bark, { title, body: '', group: 'Talku', url: 'talku://dates', ...iconOf(this.env, 'room', icon, tint), ...tone(alertsOf(alerts)) })
     }
   }
 
@@ -704,16 +713,17 @@ export class Couple extends DurableObject {
   notices(now) {
     const found = []
     for (const d of this.rows('SELECT * FROM dates WHERE deleted = 0 ORDER BY day')) {
+      const add = title => found.push({ title, icon: d.icon, tint: d.tint })
       if (d.id === 'start') {
         const days = dayNumber(now) - dayNumber(d.day) + 1, years = Number(now.slice(0, 4)) - Number(d.day.slice(0, 4))
-        if (years > 0 && isSameDay(d.day, now)) found.push(`今日で${years}周年です`)
+        if (years > 0 && isSameDay(d.day, now)) add(`今日で${years}周年です`)
         const [y, m, day] = now.split('-').map(Number), [fromY, fromM, fromDay] = d.day.split('-').map(Number), months = (y - fromY) * 12 + m - fromM
         // 31日のない月では、その月の最後の日にする
         if (months > 0 && months % 12 && day === Math.min(fromDay, new Date(Date.UTC(y, m, 0)).getUTCDate())) {
-          found.push(`今日で${months > 12 ? `${Math.floor(months / 12)}年` : ''}${months % 12}ヶ月です`)
+          add(`今日で${months > 12 ? `${Math.floor(months / 12)}年` : ''}${months % 12}ヶ月です`)
         }
-        if (days > 0 && days % 100 === 0) found.push(`今日で${days}日目です`)
-      } else if (d.day === now || (d.yearly && d.day < now && isSameDay(d.day, now))) found.push(`今日は「${d.name}」です`)
+        if (days > 0 && days % 100 === 0) add(`今日で${days}日目です`)
+      } else if (d.day === now || (d.yearly && d.day < now && isSameDay(d.day, now))) add(`今日は「${d.name}」です`)
     }
     return found
   }
@@ -786,11 +796,11 @@ export class Couple extends DurableObject {
   }
 
   async notify(me, pushes) {
-    const sender = this.first('SELECT name, photo_hash FROM members WHERE id = ?', me)
+    const sender = this.first('SELECT name, icon, tint, photo_hash FROM members WHERE id = ?', me)
     const partner = this.first('SELECT id, bark, alerts FROM members WHERE id != ?', me)
     const self = this.first('SELECT bark, alerts FROM members WHERE id = ?', me), mine = self?.bark
     const alerts = alertsOf(partner?.alerts), myAlerts = alertsOf(self?.alerts)
-    const icon = sender.photo_hash ? { icon: `${this.env.HOME}/a/${this.info.name}/${sender.photo_hash}` } : {}
+    const face = () => sender.photo_hash ? { icon: `${this.env.HOME}/a/${this.info.name}/${sender.photo_hash}` } : iconOf(this.env, 'face', sender.icon, sender.tint)
     const jobs = [], counted = new Set(), cleared = new Set()
     const clear = (member, key, room) => {
       for (const { id } of this.rows('DELETE FROM pushed WHERE member = ? AND room = ? RETURNING id', member, room).slice(-20)) {
@@ -810,9 +820,9 @@ export class Couple extends DurableObject {
       }
       if (p.type === 'sent') {
         // 自分の送信予約が送られた知らせ
-        const m = this.first('SELECT m.*, r.name AS title, r.locked FROM messages m JOIN rooms r ON r.id = m.room WHERE m.id = ?', p.id)
+        const m = this.first('SELECT m.*, r.name AS title, r.icon, r.tint, r.locked FROM messages m JOIN rooms r ON r.id = m.room WHERE m.id = ?', p.id)
         if (m && mine && !this.isViewing(me, m.room)) jobs.push(() => this.bark(mine, {
-          title: '送信予約されたメッセージが送信されました', subtitle: `@${m.title}`, body: m.locked || m.hidden || !myAlerts.body ? '' : summary(m), group: m.title, url: `talku://room/${m.room}`, ...tone(myAlerts),
+          title: '送信予約されたメッセージが送信されました', subtitle: `@${m.title}`, body: m.locked || m.hidden || !myAlerts.body ? '' : summary(m), group: m.title, url: `talku://room/${m.room}`, ...iconOf(this.env, 'room', m.icon, m.tint), ...tone(myAlerts),
         }))
         continue
       }
@@ -824,12 +834,12 @@ export class Couple extends DurableObject {
       }
       if (!partner?.bark || !alerts[p.type]) continue
       if (p.type !== 'message') {
-        jobs.push(() => this.bark(partner.bark, { title: p.type === 'note' ? `${sender.name}がつぶやきました` : `${sender.name}が${p.text}`, body: p.type === 'note' && alerts.body ? p.text : '', group: 'Talku', url: 'talku://home', ...icon, ...tone(alerts) }))
+        jobs.push(() => this.bark(partner.bark, { title: p.type === 'note' ? `${sender.name}がつぶやきました` : `${sender.name}が${p.text}`, body: p.type === 'note' && alerts.body ? p.text : '', group: 'Talku', url: 'talku://home', ...(p.type === 'note' ? face() : iconOf(this.env, 'status', BADGE[p.kind], 'brand')), ...tone(alerts) }))
         continue
       }
       const m = this.first('SELECT * FROM messages WHERE id = ? AND gone = 0', p.id)
       if (!m || m.silent) continue
-      const room = this.first(`SELECT r.name, r.locked, coalesce(p.muted, 0) AS muted, coalesce(p.read, 0) AS read FROM rooms r
+      const room = this.first(`SELECT r.name, r.icon, r.tint, r.locked, coalesce(p.muted, 0) AS muted, coalesce(p.read, 0) AS read FROM rooms r
         LEFT JOIN prefs p ON p.room = r.id AND p.member = ? WHERE r.id = ? AND r.deleted = 0`, partner.id, m.room)
       if (!room || room.muted || this.isViewing(partner.id, m.room)) continue
       let id = m.id, body = summary(m)
@@ -848,7 +858,7 @@ export class Couple extends DurableObject {
         if (n > 1) body = `写真を${n}枚送信しました`
       }
       this.sql.exec('INSERT OR IGNORE INTO pushed VALUES (?, ?, ?)', partner.id, m.room, id)
-      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...icon, ...tone(alerts) }))
+      jobs.push(() => this.bark(partner.bark, { id, title: 'メッセージが届きました', subtitle: `@${room.name}`, body, group: room.name, url: `talku://room/${m.room}`, ...iconOf(this.env, 'room', room.icon, room.tint), ...tone(alerts) }))
     }
     // 届く順が入れ替わらないように、1つずつ送る
     for (const job of jobs.slice(0, 45)) await job()
@@ -880,6 +890,25 @@ code{font:600 24px/1 ui-monospace,monospace;letter-spacing:.06em;user-select:all
   })
 }
 
+/** 絵は「地の色から絵の色まで」の16段階で置いてあるので、色の表だけを書きかえて返す */
+async function notifyIcon(file, env) {
+  const [, look, name, tint] = ICON.exec(file ?? '') ?? []
+  if (!look || !Object.hasOwn(TINTS, tint)) throw new Refusal(404, 'not_found')
+  const found = await env.ICONS.fetch(`https://icons/${look}/${name}.png`)
+  if (found.status !== 200) throw new Refusal(404, 'not_found')
+  const png = new Uint8Array(await found.arrayBuffer()), color = [16, 8, 0].map(shift => TINTS[tint] >> shift & 255)
+  const paper = look === 'status' ? color : color.map(v => 255 + (v - 255) * (look === 'face' ? 0.2 : 0.16)), ink = look === 'status' ? [255, 255, 255] : color
+  // 先頭の印8 + IHDR 25 + 長さ4 のあとに、PLTE の名前4、色48、確かめの値4 が並ぶ
+  for (let i = 0; i < 48; i++) png[41 + i] = Math.round(paper[i % 3] + (ink[i % 3] - paper[i % 3]) * Math.floor(i / 3) / 15)
+  let crc = ~0
+  for (const byte of png.subarray(37, 89)) {
+    crc ^= byte
+    for (let n = 0; n < 8; n++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0)
+  }
+  new DataView(png.buffer).setUint32(89, ~crc >>> 0)
+  return new Response(png, { headers: { 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=2592000', 'X-Content-Type-Options': 'nosniff' } })
+}
+
 async function limited(limiter, key) {
   if (!(await limiter.limit({ key })).success) throw new Refusal(429, 'too_many_requests')
 }
@@ -898,6 +927,11 @@ async function route(request, env) {
   if (method === 'GET' && first === 'a' && NAME.test(second ?? '') && HASH.test(third ?? '')) {
     await limited(env.USE, ip)
     return forward(second, `a/${third}`)
+  }
+
+  if (method === 'GET' && first === 'icon' && !third) {
+    await limited(env.USE, ip)
+    return notifyIcon(second, env)
   }
 
   if (method === 'POST' && !second && first === 'couples') {

@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
+import { crc32 } from 'node:zlib'
 
 const server = process.argv[2] ?? 'http://127.0.0.1:8787'
 const pushed = []
@@ -73,7 +74,14 @@ const send = { op: randomUUID(), t: 'send', id: randomUUID(), room: main, text: 
 await sync(a.token, 0, send); await sync(a.token, 0, send)
 let [p, ...others] = await settle(1)
 assert.deepEqual([p.title, p.subtitle, p.body, p.url, others.length], ['メッセージが届きました', '@メイン', 'おはよう', `talku://room/${main}`, 0])
-assert.match(p.icon, new RegExp(`/a/[A-Z2-9]{6}/${photo}$`))
+// 通知のアイコン。色を入れたPNGとして正しく読める
+const iconFile = async p => {
+  const r = await fetch(server + new URL(p.icon).pathname), png = Buffer.from(await r.arrayBuffer())
+  assert.deepEqual([r.status, r.headers.get('content-type'), png.toString('latin1', 37, 41), png.readUInt32BE(89)], [200, 'image/png', 'PLTE', crc32(png.subarray(37, 89))])
+  return [new URL(p.icon).pathname, png.toString('hex', 41, 44), png.toString('hex', 86, 89)]
+}
+assert.deepEqual(await iconFile(p), ['/icon/room-message-heart-brand.png', 'deeae5', '2f7b5f'])
+for (const path of ['room-message-heart-nocolor.png', 'room-nothing-brand.png', 'room-..%2Fface%2Fcat-brand.png', 'x-cat-brand.png']) assert.equal((await call('GET', `/icon/${path}`)).status, 404)
 r = await sync(b.token, B)
 assert.deepEqual([r.messages.length, r.messages[0].text, r.messages[0].author], [1, 'おはよう', '1'])
 // 読むと、相手に既読が伝わり、通知が消える
@@ -110,7 +118,10 @@ await sync(a.token, 0, { t: 'status', kind: 'bath', id: bath })
 await sync(a.token, 0, { t: 'status', kind: null, id: randomUUID() })
 await sync(a.token, 0, { t: 'status', kind: null, id: bath })
 await sync(a.token, 0, { t: 'status', kind: 'other', label: '映画', id: randomUUID() })
-assert.deepEqual((await settle(4)).map(x => x.title), ['源がつぶやきました', '源がお風呂に入りました', '源がお風呂から上がりました', '源が映画を始めました'])
+p = await settle(4)
+assert.deepEqual(p.map(x => x.title), ['源がつぶやきました', '源がお風呂に入りました', '源がお風呂から上がりました', '源が映画を始めました'])
+assert.match(p[0].icon, new RegExp(`/a/[A-Z2-9]{6}/${photo}$`))
+assert.deepEqual(await Promise.all(p.slice(1).map(iconFile)), ['bath', 'bath', 'shapes'].map(x => [`/icon/status-${x}-brand.png`, '2f7b5f', 'ffffff']))
 assert.equal((await sync(a.token, 0, { t: 'note', text: 'あ'.repeat(31) })).refused.length, 1)
 r = (await sync(b.token, 0)).members.find(x => x.id === '1')
 assert.deepEqual([r.note.text, r.note.emoji, r.status.label], ['堺雅人が堺雅人すぎる', '😂', '映画'])
@@ -265,6 +276,10 @@ await sync(b.token, 0, { ...alerts, message: false, status: false })
 await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: '届かない' }, { t: 'status', id: randomUUID(), kind: 'meal' })
 assert.equal((await settle(0)).length, 0)
 await sync(b.token, 0, { ...alerts, note: true, body: true, sound: null })
+
+// 写真のない人は、選んだ顔のアイコンで知らせる
+await sync(b.token, 0, { t: 'note', text: 'ねむい' })
+assert.deepEqual((await Promise.all((await settle(1)).map(iconFile))).map(x => x[0]), ['/icon/face-smile-brand.png'])
 
 // 使っている容量
 const use = (await call('GET', '/usage', { token: a.token })).data
