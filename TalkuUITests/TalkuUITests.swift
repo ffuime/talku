@@ -503,10 +503,6 @@ final class TalkuUITests: XCTestCase {
         app.buttons["記念日"].firstMatch.tap()
         XCTAssertTrue(text("11ヶ月").waitForExistence(timeout: 5))
         shot("70-dates")
-        app.buttons["もっと見る"].firstMatch.tap()
-        XCTAssertTrue(text("1年2ヶ月").waitForExistence(timeout: 5))
-        shot("70-dates-more")
-        app.swipeDown(velocity: .fast)
         app.buttons["追加"].firstMatch.tap()
         let name = app.textFields["記念日の名前"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -520,6 +516,9 @@ final class TalkuUITests: XCTestCase {
         shot("72-start")
         app.buttons["保存"].firstMatch.tap()
         XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
+        app.buttons["もっと見る"].firstMatch.tap()
+        XCTAssertTrue(text("1年2ヶ月").waitForExistence(timeout: 5))
+        shot("70-dates-more")
         app.buttons["閉じる"].firstMatch.tap()
 
         app.buttons["設定"].firstMatch.tap()
