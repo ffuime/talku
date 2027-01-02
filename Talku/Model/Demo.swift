@@ -28,7 +28,7 @@ import SwiftUI
         Guard.shared.alwaysPasses = !UserDefaults.standard.bool(forKey: "asks")
         Passcode.shared.reset()
         // 見た目の設定が、前の回から残らないようにする
-        for key in ["look.mode", "look.light", "look.dark", "look.font", Prefs.key] { UserDefaults.standard.removeObject(forKey: key) }
+        for key in ["look.theme", "look.mode", "look.light", "look.dark", "look.font", Prefs.key] { UserDefaults.standard.removeObject(forKey: key) }
         // -photo YES を渡すと、写真の背景にする
         if UserDefaults.standard.bool(forKey: "photo") {
             let url = Backdrop.url("photo-demo")

@@ -265,13 +265,18 @@ struct MessageRow: View {
         .buttonStyle(.plain)
     }
 
+    private var states: [String] {
+        let isRead = !line.isScheduled && row.lines.allSatisfy(\.isSent) && row.time != nil && row.isRead && Prefs.now.showsRead
+        return (line.isEdited ? ["編集済み"] : []) + (isRead ? ["既読"] : [])
+    }
+
     private var meta: some View {
         VStack(alignment: isMine ? .trailing : .leading, spacing: 1) {
             HStack(spacing: 3) {
                 if row.lines.contains(where: { $0.laterBy != nil }) { mark("bookmark", "あとで返信") }
                 if row.lines.contains(where: \.isPinned) { mark("pin", "ピン留め") }
             }
-            if line.isEdited { Text("編集済み") }
+            if !states.isEmpty { Text(states.joined(separator: "・")) }
             if line.isScheduled {
                 HStack(spacing: 3) {
                     QIcon(name: "calendar-clock", size: 12)
@@ -281,7 +286,6 @@ struct MessageRow: View {
             } else if row.lines.contains(where: { !$0.isSent }) {
                 ProgressView().controlSize(.mini).frame(width: 13, height: 13).accessibilityElement().accessibilityLabel("送信中")
             } else if let time = row.time {
-                if row.isRead, Prefs.now.showsRead { Text("既読") }
                 if Prefs.now.showsTime { Text(time).monospacedDigit() }
             }
         }

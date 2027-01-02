@@ -9,11 +9,9 @@ struct StatusChips: View {
     var body: some View {
         let now = store.me?.status
         ScrollView(.horizontal) {
-            GlassEffectContainer(spacing: 4) {
-                HStack(spacing: 8) {
-                    ForEach(StatusKind.allCases) { kind in
-                        chip(kind, isOn: now?.kind == kind, title: now?.kind == kind ? now?.title ?? kind.title : kind.title)
-                    }
+            HStack(spacing: 8) {
+                ForEach(StatusKind.allCases) { kind in
+                    chip(kind, isOn: now?.kind == kind, title: now?.kind == kind ? now?.title ?? kind.title : kind.title)
                 }
             }
             .padding(.horizontal, 16)
@@ -49,10 +47,12 @@ struct StatusChips: View {
             .padding(.horizontal, 14)
             .frame(height: 38)
             .foregroundStyle(isOn ? Color.white : Color.primary)
+            .background(isOn ? Color.brandFill : Color.primary.opacity(0.05), in: .capsule)
+            .overlay { Capsule().strokeBorder(isOn ? Color.brandFill : Color.primary.opacity(0.14)) }
             .contentShape(.capsule)
+            .animation(.snappy(duration: 0.22), value: isOn)
         }
         .buttonStyle(.plain)
-        .springGlass(isOn ? .regular.tint(Color.brandFill) : .regular, in: .capsule)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

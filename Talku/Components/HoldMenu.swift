@@ -70,15 +70,14 @@ final class OpenMenu {
 
 extension View {
     /// 押すと弾むガラス。isStill のあいだは弾まない
-    func springGlass(_ glass: Glass = .regular, in shape: some Shape, isStill: Bool = false) -> some View { modifier(SpringGlass(glass: glass, shape: shape, isStill: isStill)) }
+    func springGlass(in shape: some Shape, isStill: Bool = false) -> some View { modifier(SpringGlass(shape: shape, isStill: isStill)) }
 }
 
 private struct SpringGlass<S: Shape>: ViewModifier {
-    let glass: Glass
     let shape: S
     let isStill: Bool
 
-    func body(content: Content) -> some View { content.glassEffect(glass.interactive(!isStill && !OpenMenu.shared.isOn), in: shape) }
+    func body(content: Content) -> some View { content.glassEffect(.regular.interactive(!isStill && !OpenMenu.shared.isOn), in: shape) }
 }
 
 // MARK: iOSのメニュー

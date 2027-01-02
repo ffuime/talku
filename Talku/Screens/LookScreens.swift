@@ -1,18 +1,15 @@
 import SwiftUI
 
 struct ThemeScreen: View {
-    @Bindable private var look = Look.shared
+    private let look = Look.shared
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
+        let chosen = (scheme == .dark ? look.dark : look.light).id
         ScrollView {
-            VStack(spacing: 22) {
-                Picker("外観", selection: $look.mode) {
-                    ForEach(Look.Mode.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 300)
-                grid("ライト", Theme.light, scheme: .light, selection: $look.lightID)
-                grid("ダーク", Theme.dark, scheme: .dark, selection: $look.darkID)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 18) {
+                ForEach(Theme.light) { tile($0, isDark: false, isOn: $0.id == chosen) }
+                ForEach(Theme.dark) { tile($0, isDark: true, isOn: $0.id == chosen) }
             }
             .padding(16)
         }
@@ -21,26 +18,18 @@ struct ThemeScreen: View {
         .navigationBarTitleDisplayMode(.inline)
     }
 
-    private func grid(_ title: String, _ themes: [Theme], scheme: ColorScheme, selection: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.ui(.headline)).padding(.leading, 4)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
-                ForEach(themes) { theme in
-                    let isOn = selection.wrappedValue == theme.id
-                    Button { withAnimation { selection.wrappedValue = theme.id } } label: {
-                        VStack(spacing: 7) {
-                            ThemePreview(theme: theme, isDark: scheme == .dark)
-                                .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(isOn ? Color.brand : Color.primary.opacity(0.12), lineWidth: isOn ? 3 : 1) }
-                            Text(theme.name).font(.ui(.footnote, isOn ? .semibold : .regular))
-                        }
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(theme.name)
-                    .accessibilityAddTraits(isOn ? .isSelected : [])
-                }
+    private func tile(_ theme: Theme, isDark: Bool, isOn: Bool) -> some View {
+        Button { withAnimation { look.themeID = theme.id } } label: {
+            VStack(spacing: 7) {
+                ThemePreview(theme: theme, isDark: isDark)
+                    .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(isOn ? Color.brand : Color.primary.opacity(0.12), lineWidth: isOn ? 3 : 1) }
+                Text(theme.name).font(.ui(.footnote, isOn ? .semibold : .regular))
             }
+            .contentShape(.rect)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(theme.name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

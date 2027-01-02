@@ -36,7 +36,7 @@ struct HomeScreen: View {
                 notes
                     .listRowInsets(EdgeInsets(top: 18, leading: 12, bottom: 14, trailing: 12))
                 StatusChips()
-                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 14, trailing: 0))
+                    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 28, trailing: 0))
                 header
                     .listRowInsets(EdgeInsets(top: 10, leading: 20, bottom: 4, trailing: 12))
             }

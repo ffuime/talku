@@ -31,21 +31,23 @@ enum Days {
         return [passed, passed + 1].lazy.compactMap { calendar.date(byAdding: .year, value: $0, to: day) }.first { $0 >= today }
     }
 
-    /// 付き合ってからの節目。1ヶ月ごと、1年ごと、100日ごと。次の周年は、先でも必ず入れる
-    static func milestones(from start: Date, after today: Date = Days.today, count: Int = 4) -> [(title: String, day: Date)] {
-        let passed = between(start, today) + 1
-        let hundred = max(1, (passed + 99) / 100)
-        let days = (0..<count).compactMap { step -> (title: String, day: Date)? in
-            let number = (hundred + step) * 100
-            return calendar.date(byAdding: .day, value: number - 1, to: start).map { ("\(number)日目", $0) }
+    /// 付き合ってから end までの節目。1ヶ月ごと、1年ごと、100日ごと
+    static func milestones(from start: Date, until end: Date) -> [(title: String, day: Date)] {
+        guard end > start else { return [] }
+        let days = stride(from: 100, through: between(start, end) + 1, by: 100).compactMap { number in
+            calendar.date(byAdding: .day, value: number - 1, to: start).map { (title: "\(number)日目", day: $0) }
         }
-        let month = max(1, calendar.dateComponents([.month], from: start, to: today).month ?? 0)
-        let months = (month...(month + max(13, count))).compactMap { number -> (title: String, day: Date)? in
-            calendar.date(byAdding: .month, value: number, to: start).map { (number % 12 == 0 ? "\(number / 12)周年" : span(number), $0) }
+        let months = (1...(calendar.dateComponents([.month], from: start, to: end).month ?? 0) + 1).compactMap { number in
+            calendar.date(byAdding: .month, value: number, to: start).map { (title: number % 12 == 0 ? "\(number / 12)周年" : span(number), day: $0) }
         }
-        let coming = (days + months).filter { $0.day >= today }.sorted { $0.day < $1.day }
-        let near = Array(coming.prefix(count))
-        guard !near.contains(where: { $0.title.hasSuffix("周年") }), let year = coming.first(where: { $0.title.hasSuffix("周年") }) else { return near }
+        return (days + months).filter { $0.day <= end }.sorted { $0.day < $1.day }
+    }
+
+    /// これから来る節目を近い順に4つ。次の周年は、先でも必ず入れる
+    static func coming(from start: Date, after today: Date = Days.today) -> [(title: String, day: Date)] {
+        let end = calendar.date(byAdding: .month, value: 13, to: max(start, today)) ?? today
+        let all = milestones(from: start, until: end).filter { $0.day >= today }, near = Array(all.prefix(4))
+        guard !near.contains(where: { $0.title.hasSuffix("周年") }), let year = all.first(where: { $0.title.hasSuffix("周年") }) else { return near }
         return near + [year]
     }
 
@@ -72,8 +74,6 @@ struct DatesScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editor: Editor?
     @State private var deleting: Anniversary?
-    /// 節目を並べる数。「もっと見る」で増える
-    @State private var count = 4
     /// 払いきって、端まで動いて消えている行。確認をやめたら戻す
     @State private var awayID: String?
 
@@ -103,17 +103,8 @@ struct DatesScreen: View {
                 Section { counter }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 if let start, let day = Days.date(start.day) {
                     Section {
-                        ForEach(Days.milestones(from: day, count: count), id: \.title) { item in
-                            HStack {
-                                Text(item.title).font(.ui(.body, .medium))
-                                Spacer()
-                                days(item.day, note: count > 4 ? item.day.fullDayLabel : item.day.dayOnlyLabel)
-                            }
-                        }
-                        Button { withAnimation { count += 10 } } label: {
-                            Text("もっと見る").font(.ui(.subheadline, .medium)).foregroundStyle(Color.brand).frame(maxWidth: .infinity).contentShape(.rect)
-                        }
-                        .buttonStyle(.plain)
+                        ForEach(Days.coming(from: day), id: \.title) { MilestoneRow(title: $0.title, day: $0.day, note: $0.day.dayOnlyLabel) }
+                        NavigationLink { MilestonesScreen(start: day) } label: { Text("もっと見る").font(.ui(.body, .medium)).foregroundStyle(Color.brand) }
                     }
                 }
                 if !items.isEmpty {
@@ -192,7 +183,7 @@ struct DatesScreen: View {
                 RoomIcon(icon: item.icon, tint: item.color, size: 44)
                 Text(item.name).font(.ui(.body, .medium)).lineLimit(2)
                 Spacer()
-                if let day = next ?? Days.date(item.day) { days(day, note: day.dayOnlyLabel) }
+                if let day = next ?? Days.date(item.day) { DayCount(day: day, note: day.dayOnlyLabel) }
             }
             .contentShape(.rect)
         }
@@ -210,12 +201,57 @@ struct DatesScreen: View {
             Section { Button(role: .destructive) { deleting = item } label: { Label("削除", image: "q-trash") }.tint(.red) }
         }
     }
+}
 
-    private func days(_ date: Date, note: String) -> some View {
+/// 「あと3日」と、その日付
+private struct DayCount: View {
+    let day: Date
+    let note: String
+
+    var body: some View {
         VStack(alignment: .trailing, spacing: 1) {
-            Text(Days.left(date)).font(.ui(.headline).monospacedDigit()).foregroundStyle(date == Days.today ? Color.brand : Color.primary)
+            Text(Days.left(day)).font(.ui(.headline).monospacedDigit()).foregroundStyle(day == Days.today ? Color.brand : day < Days.today ? .secondary : .primary)
             Text(note).font(.ui(.caption)).foregroundStyle(.secondary)
         }
+    }
+}
+
+private struct MilestoneRow: View {
+    let title: String
+    let day: Date
+    let note: String
+
+    var body: some View {
+        HStack {
+            Text(title).font(.ui(.body, .medium)).foregroundStyle(day < Days.today ? .secondary : .primary)
+            Spacer()
+            DayCount(day: day, note: note)
+        }
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 節目の一覧。過ぎたものも並べて、次に来るものから見せる
+private struct MilestonesScreen: View {
+    let start: Date
+    /// 何年先まで並べるか。下まで送ると増える
+    @State private var years = 5
+
+    var body: some View {
+        let end = Days.calendar.date(byAdding: .year, value: years, to: max(start, Days.today)) ?? start
+        let all = Days.milestones(from: start, until: end)
+        ScrollViewReader { proxy in
+            List {
+                ForEach(all, id: \.title) { item in
+                    MilestoneRow(title: item.title, day: item.day, note: item.day.fullDayLabel)
+                        .onAppear { if item.title == all.last?.title, years < 100 { years += 5 } }
+                }
+            }
+            .formLook()
+            .onAppear { if let next = all.first(where: { $0.day >= Days.today }) { proxy.scrollTo(next.title, anchor: .top) } }
+        }
+        .navigationTitle("記念日")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

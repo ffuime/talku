@@ -68,12 +68,6 @@ struct RoomPeek: UIViewRepresentable {
             return UITargetedPreview(view: cell, parameters: look)
         }
 
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
-                                    animator: (any UIContextMenuInteractionAnimating)?) { OpenMenu.shared.isOn = true }
-
-        func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
-                                    animator: (any UIContextMenuInteractionAnimating)?) { OpenMenu.shared.isOn = false }
-
         func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willPerformPreviewActionForMenuWith configuration: UIContextMenuConfiguration,
                                     animator: any UIContextMenuInteractionCommitAnimating) {
             let open = peek?.open
