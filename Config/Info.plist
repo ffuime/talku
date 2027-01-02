@@ -37,6 +37,8 @@
 		<string>LINESeedJP-Regular.ttf</string>
 		<string>LINESeedJP-Bold.ttf</string>
 		<string>DotGothic16-Regular.ttf</string>
+		<string>Mushin.otf</string>
+		<string>komorebi-gothic-P.ttf</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>ロックしたトークルームを開くときに使います。</string>

@@ -31,7 +31,7 @@ struct Theme: Identifiable {
 }
 
 enum AppFont: String, CaseIterable, Identifiable {
-    case system, yusei, kosugi, seed, dot
+    case system, yusei, kosugi, seed, dot, mushin, komorebi
 
     var id: String { rawValue }
     var title: String {
@@ -41,6 +41,8 @@ enum AppFont: String, CaseIterable, Identifiable {
         case .kosugi: "小杉丸ゴシック"
         case .seed: "LINE Seed JP"
         case .dot: "ドットゴシック16"
+        case .mushin: "無心"
+        case .komorebi: "木漏れ日ゴシック"
         }
     }
 
@@ -51,6 +53,8 @@ enum AppFont: String, CaseIterable, Identifiable {
         case .kosugi: "KosugiMaru-Regular"
         case .seed: isBold ? "LINESeedJP-Bold" : "LINESeedJP-Regular"
         case .dot: "DotGothic16-Regular"
+        case .mushin: "Mushin"
+        case .komorebi: "komorebi-gothic-P"
         }
     }
 }

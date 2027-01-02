@@ -25,7 +25,7 @@
 ## 開発
 
 - フォルダに置いたファイルは自動でプロジェクトに入る
-- フォントは `Talku/Fonts/`。どれも再配布できるライセンスで、ライセンス文も一緒に入れてある
+- フォントは `Talku/Fonts/`。どれも再配布できるライセンスで、ライセンス文も一緒に入れてある。LINE Seed JP・無心・木漏れ日ゴシックは、行の上端と下端だけを `tools/font-lines.py` で直した
 - アイコンは [Qicons](https://ffui.me/qicons/)。使うものを `tools/export-qicons.mjs` の一覧に足し、`node tools/export-qicons.mjs` で書き出す。通知に出すアイコンは、続けて `node tools/export-notice-icons.mjs` で `server/icons` に書き出す
 - pushすると、GitHub Actionsが署名なしのIPAを作り、シミュレータで操作を通して画面を撮る
 - サーバーは、`server/` で `npx wrangler dev --var BARK:http://127.0.0.1:8799` のあと `node test.mjs`(日付の計算は `node unit.mjs`)で確かめ、`npx wrangler deploy` で公開する

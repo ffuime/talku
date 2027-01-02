@@ -564,7 +564,7 @@ export class Couple extends DurableObject {
     const size = Number(request.headers.get('X-Size')), type = request.headers.get('Content-Type') ?? 'application/octet-stream', place = this.env.FILES ? 'r2' : 'inside'
     if (!Number.isInteger(size) || size <= 0 || size > LIMIT.file || !isText(type, 100)) throw new Refusal(413, 'too_large')
     // 送り直し。もうそろっている
-    if (this.first('SELECT 1 FROM files WHERE key = ?', key)) { await request.body?.cancel(); return {} }
+    if (this.first('SELECT 1 FROM files WHERE key = ?', key)) { for await (const _ of request.body ?? []) {} return {} }
     if (this.first('SELECT coalesce(sum(size), 0) AS n FROM files').n + size > LIMIT.couple[place] || !await this.registry.use(size, LIMIT.total[place])) throw new Refusal(507, 'full')
     let got = 0
     try {
@@ -616,7 +616,8 @@ export class Couple extends DurableObject {
   async shrinkFile(key, request) {
     const size = Number(request.headers.get('X-Size')), type = request.headers.get('Content-Type'), old = this.first('SELECT size, place FROM files WHERE key = ?', key)
     if (!this.oldPhotos().includes(key) || !['image/jpeg', 'image/heic'].includes(type) || !Number.isInteger(size) || size <= 0 || size >= old.size) {
-      await request.body?.cancel()
+      // 途中で受け取るのをやめると、接続ごと切れることがある
+      for await (const _ of request.body ?? []) {}
       throw new Refusal(409, 'not_old')
     }
     const data = new Uint8Array(await request.arrayBuffer())

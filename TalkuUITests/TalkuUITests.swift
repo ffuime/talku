@@ -117,6 +117,22 @@ final class TalkuUITests: XCTestCase {
         shot("09-hidden")
     }
 
+    /// どのフォントでも、入力欄の文字が切れない
+    func testFonts() {
+        for font in ["seed", "mushin", "komorebi"] {
+            app = XCUIApplication()
+            app.launchArguments = ["-look.font", font, "-demo"]
+            app.launch()
+            XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+            row("メイン").tap()
+            let field = app.descendants(matching: .any)["message-text"].firstMatch
+            XCTAssertTrue(field.waitForExistence(timeout: 10))
+            field.tap()
+            field.typeText("qjgy あ永")
+            shot("f-\(font)")
+        }
+    }
+
     func testRoom() {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
