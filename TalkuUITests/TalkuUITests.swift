@@ -404,6 +404,12 @@ final class TalkuUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH '2つ目'")).firstMatch.tap()
         XCTAssertTrue(app.navigationBars["絵文字"].waitForExistence(timeout: 5))
         shot("b7-slot")
+        // 日本語の入力は、打っても変換の途中になるので、英語でも探せることを見る
+        let search = app.textFields["絵文字を検索"]
+        search.tap()
+        search.typeText("octopus")
+        XCTAssertTrue(app.buttons["🐙"].firstMatch.waitForExistence(timeout: 5))
+        shot("b7-search")
         app.navigationBars["絵文字"].buttons.firstMatch.tap()
         app.navigationBars["リアクション"].buttons.firstMatch.tap()
         // アカウントを2回開いても、写真が出ている

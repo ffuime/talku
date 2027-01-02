@@ -40,26 +40,54 @@ struct EmojiSheet: View {
     let pick: (String?) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @State private var text = ""
+    @State private var found: [String] = []
+
+    private var isSearching: Bool { !text.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    private func cell(_ emoji: String) -> some View {
+        Button {
+            pick(emoji)
+            dismiss()
+        } label: {
+            Text(emoji)
+                .font(.system(size: 29))
+                .frame(maxWidth: .infinity, minHeight: 42)
+                .background(Color.brand.opacity(selected == emoji ? 0.25 : 0), in: .rect(cornerRadius: 12))
+                .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var field: some View {
+        HStack(spacing: 10) {
+            QIcon(name: "search-2", size: 20).foregroundStyle(.secondary)
+            TextField("絵文字を検索", text: $text)
+                .font(.ui(.body))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .submitLabel(.search)
+                .tint(Color.brand)
+            if !text.isEmpty {
+                Button { text = "" } label: { QIcon(name: "close", size: 18).foregroundStyle(.secondary).frame(width: 30, height: 40).contentShape(.rect) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("検索を消す")
+            }
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 46)
+        .background(Color.primary.opacity(0.07), in: .capsule)
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
+                field.padding(.horizontal, 14).padding(.top, 6)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 6) {
-                    ForEach(Emoji.sections, id: \.title) { section in
+                    if isSearching { ForEach(found, id: \.self) { cell($0) } }
+                    ForEach(isSearching ? [] : Emoji.sections, id: \.title) { section in
                         Section {
-                            ForEach(section.items, id: \.self) { emoji in
-                                Button {
-                                    pick(emoji)
-                                    dismiss()
-                                } label: {
-                                    Text(emoji)
-                                        .font(.system(size: 29))
-                                        .frame(maxWidth: .infinity, minHeight: 42)
-                                        .background(Color.brand.opacity(selected == emoji ? 0.25 : 0), in: .rect(cornerRadius: 12))
-                                        .contentShape(.rect)
-                                }
-                                .buttonStyle(.plain)
-                            }
+                            ForEach(section.items, id: \.self) { cell($0) }
                         } header: {
                             Text(section.title)
                                 .font(.ui(.subheadline, .semibold))
@@ -70,8 +98,12 @@ struct EmojiSheet: View {
                     }
                 }
                 .padding(.horizontal, 14)
+                .padding(.top, isSearching ? 12 : 0)
                 .padding(.bottom, 20)
+                if isSearching, found.isEmpty { Text("見つかりません").font(.ui(.subheadline)).foregroundStyle(.secondary).padding(.top, 20) }
             }
+            .scrollDismissesKeyboard(.immediately)
+            .onChange(of: text) { found = EmojiWords.find(text, in: Emoji.sections.flatMap(\.items)) }
             .navigationTitle("絵文字")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
