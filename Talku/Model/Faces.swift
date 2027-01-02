@@ -10,6 +10,11 @@ import UIKit
 
     static func put(_ image: UIImage, _ hash: String) { cache.setObject(image, forKey: hash as NSString) }
 
+    static func wipe() {
+        cache.removeAllObjects()
+        try? FileManager.default.removeItem(at: folder)
+    }
+
     static func load(_ hash: String) async -> UIImage? {
         if let hit = cached(hash) { return hit }
         let file = folder.appending(path: hash)

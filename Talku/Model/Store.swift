@@ -173,6 +173,7 @@ final class Store {
         if file != nil { Account.save(nil) }
         wipe()
         Files.wipe()
+        Faces.wipe()
         publish()
         isOn = false
         Task { await Live.end(except: nil) }
