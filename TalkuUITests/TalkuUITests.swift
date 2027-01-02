@@ -288,10 +288,11 @@ final class TalkuUITests: XCTestCase {
         let height = app.frame.height
         for _ in 0..<20 {
             let y = mine.exists ? mine.frame.midY : -1
-            if y > height * 0.45, y < height * 0.53 { break }
-            let (from, to) = y < height * 0.45 ? (0.4, 0.46) : (0.46, 0.4)
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: y < 0 ? 0.3 : from))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: y < 0 ? 0.5 : to)), withVelocity: .slow, thenHoldForDuration: 0.2)
+            if y > height * 0.565, y < height * 0.6 { break }
+            // 動き出すまでの分だけ、少し多めに引く
+            let way = y < 0 ? 0.2 : max(-0.2, min(0.2, 0.58 - y / height)), from = way > 0 ? 0.3 : 0.5
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from + way + (way > 0 ? 0.012 : -0.012))), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         menu(mine)
         XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
