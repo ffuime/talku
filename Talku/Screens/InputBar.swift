@@ -115,6 +115,7 @@ struct InputBar: View {
         .onTapGesture { isFocused = true }
         .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.height / 2))
         .tint(Color.brand)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { talk.field = $0 }
     }
 
     private func line(isEmpty: Bool) -> some View {

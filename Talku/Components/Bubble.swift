@@ -6,19 +6,44 @@ struct BubbleShape: Shape {
     static let tail: CGFloat = 6
 
     let isMine: Bool
-    let hasTail: Bool
-    var corner: CGFloat = 19
-    var joinsTop = false
-    var joinsBottom = false
+    private var corner: CGFloat
+    /// 0から1。しっぽの出ぐあいと、上下の吹き出しへのつながりぐあい
+    private var tailed: CGFloat
+    private var top: CGFloat
+    private var bottom: CGFloat
+
+    init(isMine: Bool, hasTail: Bool, corner: CGFloat = 19, joinsTop: Bool = false, joinsBottom: Bool = false) {
+        self.isMine = isMine
+        self.corner = corner
+        tailed = hasTail ? 1 : 0
+        top = joinsTop ? 1 : 0
+        bottom = joinsBottom ? 1 : 0
+    }
+
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, AnimatablePair<CGFloat, CGFloat>> {
+        get { .init(.init(corner, tailed), .init(top, bottom)) }
+        set {
+            corner = newValue.first.first
+            tailed = newValue.first.second
+            top = newValue.second.first
+            bottom = newValue.second.second
+        }
+    }
 
     func path(in rect: CGRect) -> Path {
-        let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - (hasTail ? Self.tail : 0))
-        let round = min(corner, body.height / 2), joined = min(7, round), top = joinsTop ? joined : round, bottom = joinsBottom ? joined : round
+        let tailed = max(0, self.tailed)
+        let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: max(0, rect.height - Self.tail * tailed))
+        let round = max(0, min(corner, body.height / 2)), joined = min(7, round)
+        let top = max(0, round + (joined - round) * self.top), bottom = max(0, round + (joined - round) * self.bottom)
         let corners = RectangleCornerRadii(topLeading: isMine ? round : top, bottomLeading: isMine ? round : bottom,
                                            bottomTrailing: isMine ? bottom : round, topTrailing: isMine ? top : round)
         let shape = Path(roundedRect: body, cornerRadii: corners, style: .continuous)
-        guard hasTail else { return shape }
-        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: isMine ? body.maxX - x : body.minX + x, y: body.maxY + y) }
+        guard tailed > 0.01 else { return shape }
+        /// 引っ込むときは、角から内側へ寄りながら短くなる
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            let x = x + (1 - tailed) * 11, y = y > 0 ? y * tailed : y
+            return CGPoint(x: isMine ? body.maxX - x : body.minX + x, y: body.maxY + y)
+        }
         var tail = Path()
         tail.move(to: point(9, -9))
         tail.addLine(to: point(6.6, -5.2))
@@ -214,12 +239,15 @@ struct MessageRow: View {
             if isAlbum {
                 Album(row: row, talk: talk)
             } else {
-                BubbleView(row: row, talk: talk)
-                    .modifier(Reacted(line: line, talk: talk, isMine: isMine))
-                    .opacity(line.isWaiting ? 0.5 : 1)
-                    .modifier(Held(line: line, row: row, talk: talk))
-                    .overlay(alignment: isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: isMine) }
-                    .padding(.top, hasReactions ? Reactions.space : 0)
+                Launched(talk.launch?.id == line.id ? talk.launch : nil) { launch, stretch in
+                    BubbleView(row: row, talk: talk, launch: launch, stretch: stretch)
+                }
+                .modifier(Reacted(line: line, talk: talk, isMine: isMine))
+                .opacity(line.isWaiting ? 0.5 : 1)
+                .animation(.easeOut(duration: 0.25), value: line.isWaiting)
+                .modifier(Held(line: line, row: row, talk: talk))
+                .overlay(alignment: isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: isMine) }
+                .padding(.top, hasReactions ? Reactions.space : 0)
             }
         }
         .keyframeAnimator(initialValue: 1.0, trigger: pops) { view, scale in
@@ -328,10 +356,22 @@ private struct QuoteView: View {
 struct BubbleView: View {
     private static let dash = StrokeStyle(lineWidth: 1.5, lineCap: .round, dash: [5, 4])
 
+    /// しっぽが消える、角がつながる、などの形の変わり方
+    private static let change = Animation.spring(duration: 0.38, bounce: 0.25)
+
     let row: TalkRow
     let talk: Talk
+    /// 送った瞬間。入力欄の大きさまで、吹き出しを広げて描く
+    var launch: Launch?
+    var stretch = 0.0
+    @State private var size = CGSize.zero
 
     private var line: Line { row.last }
+    /// 入力欄との大きさの差
+    private var spare: CGSize {
+        guard let launch, stretch > 0, size.width > 0 else { return .zero }
+        return CGSize(width: max(0, launch.field.width - size.width) * stretch, height: max(0, launch.field.height - size.height) * stretch)
+    }
 
     @MainActor static func shape(_ row: TalkRow) -> BubbleShape {
         BubbleShape(isMine: row.isMine, hasTail: row.isLast, corner: Prefs.now.corner, joinsTop: row.joinsTop, joinsBottom: row.joinsBottom)
@@ -347,6 +387,7 @@ struct BubbleView: View {
                 if let quote = row.quote { QuoteView(quote: quote, isOnColor: isOnColor, talk: talk) }
                 inside(isOnColor: isOnColor)
             }
+            .offset(x: -spare.width)
             .foregroundStyle(isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText)
             .padding(.horizontal, 14)
             .padding(.vertical, 9)
@@ -356,9 +397,11 @@ struct BubbleView: View {
                     shape.fill(Color.page)
                     shape.fill(Color.brand.opacity(0.08)).overlay { shape.stroke(Color.brand, style: Self.dash) }
                 } else {
-                    shape.fill(row.isMine ? Color.bubble : Color.partnerBubble)
+                    shape.fill(row.isMine ? Color.bubble : Color.partnerBubble).padding(.leading, -spare.width).padding(.vertical, -spare.height / 2)
                 }
             }
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { if launch != nil { size = $0 } }
+            .animation(Self.change, value: [row.isLast, row.joinsTop, row.joinsBottom])
         } else {
             MediaView(line: line, talk: talk)
                 .overlay { if line.isScheduled { RoundedRectangle(cornerRadius: 18).strokeBorder(Color.brand, style: Self.dash) } }

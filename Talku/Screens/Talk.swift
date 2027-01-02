@@ -54,6 +54,21 @@ final class Talk {
     @ObservationIgnored private var draft = ""
     private var store: Store { Store.shared }
 
+    /// 送ったばかりのメッセージ。入力欄から飛び出すあいだだけ入る
+    private(set) var launch: Launch?
+    /// 画面の中での、入力欄の場所
+    @ObservationIgnored var field = CGRect.zero
+
+    private func fly(_ id: String, isText: Bool) {
+        guard field.width > 0 else { return }
+        let new = Launch(id: id, field: field, isText: isText)
+        launch = new
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            if launch == new { launch = nil }
+        }
+    }
+
     /// 返信ツリーの中か。中では、何も選ばなければ tail への返信になる
     let isThread: Bool
     @ObservationIgnored var tail: String?
@@ -135,7 +150,7 @@ final class Talk {
             way.reply = line.id
             set(nil)
         }
-        withAnimation { store.say(text, in: room, way: way) }
+        withAnimation { fly(store.say(text, in: room, way: way), isText: true) }
         self.text = ""
     }
 
@@ -146,7 +161,7 @@ final class Talk {
             way.reply = line.id
             set(nil)
         }
-        withAnimation { store.send(kind, text: text, data: data, file: file, to: room, way: way) }
+        withAnimation { fly(store.send(kind, text: text, data: data, file: file, to: room, way: way), isText: false) }
     }
 
     /// group は、一度に選んだ写真のまとまり

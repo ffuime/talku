@@ -194,7 +194,8 @@ final class Store {
     }
 
     /// file を渡すと、先にファイルを送ってからメッセージを送る
-    func send(_ kind: MessageKind = .text, text: String = "", data: MessageData? = nil, file: Data? = nil, to room: Room, way: Way = Way()) {
+    @discardableResult
+    func send(_ kind: MessageKind = .text, text: String = "", data: MessageData? = nil, file: Data? = nil, to room: Room, way: Way = Way()) -> String {
         if let file, let key = data?.key { Files.keep(file, key) }
         let message = Message(roomID: room.id, authorID: myID, kind: kind, text: text, data: data, sentAt: way.due ?? Date(),
                               seq: way.due == nil ? Message.waiting : Message.scheduled, replyID: way.reply)
@@ -209,6 +210,7 @@ final class Store {
         }
         enqueue(Op(t: "send", id: message.id, room: room.id, text: text, kind: kind.rawValue, hidden: way.isHidden, data: data, reply: way.reply,
                    silent: way.isSilent, due: way.due.map { Int($0.milliseconds) }, upload: file == nil ? nil : data?.key))
+        return message.id
     }
 
     func edit(_ message: Message, text: String) {
@@ -220,18 +222,20 @@ final class Store {
     }
 
     /// 文を送る。「@ルーム名」があれば、そのルームにも同じものを送る
-    func say(_ text: String, in room: Room, way: Way = Way()) {
+    @discardableResult
+    func say(_ text: String, in room: Room, way: Way = Way()) -> String {
         let others = ((try? context.fetch(FetchDescriptor<Room>())) ?? []).filter { $0.id != room.id }
         let known = others.map { Mention(room: $0.id, name: $0.name) }
         var mentions: [Mention] = []
         for hit in Mention.find(in: text, known) where mentions.count < 10 && !mentions.contains(hit.mention) { mentions.append(hit.mention) }
-        send(text: text, data: mentions.isEmpty ? nil : MessageData(mentions: mentions), to: room, way: way)
+        let id = send(text: text, data: mentions.isEmpty ? nil : MessageData(mentions: mentions), to: room, way: way)
         for target in others where mentions.contains(where: { $0.room == target.id }) {
             let copy = Mention.copy(text, for: target.id, mentions), left = mentions.filter { !Mention.find(in: copy, [$0]).isEmpty }
             // 知らせは、元のルームの1通だけにする
             let way = Way(isSilent: true, isHidden: way.isHidden, due: way.due)
             send(text: copy, data: MessageData(mentions: left.isEmpty ? nil : left, from: room.id), to: target, way: way)
         }
+        return id
     }
 
     /// 送信予約の時刻を変える。nil なら今すぐ送る

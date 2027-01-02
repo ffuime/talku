@@ -493,7 +493,7 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(text("11ヶ月").waitForExistence(timeout: 5))
         shot("70-dates")
         app.buttons["もっと見る"].firstMatch.tap()
-        XCTAssertTrue(text("500日目").waitForExistence(timeout: 5))
+        XCTAssertTrue(text("1年2ヶ月").waitForExistence(timeout: 5))
         shot("70-dates-more")
         app.swipeDown(velocity: .fast)
         app.buttons["追加"].firstMatch.tap()

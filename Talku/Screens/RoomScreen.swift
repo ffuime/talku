@@ -201,7 +201,10 @@ private struct RoomTalk: View {
                 ForEach(rows[..<start]) { TalkRowView(row: $0, talk: talk).padding(.horizontal, 10) }
             }
             VStack(spacing: 0) {
-                ForEach(rows[start...]) { TalkRowView(row: $0, talk: talk).padding(.horizontal, 10) }
+                ForEach(rows[start...]) { row in
+                    TalkRowView(row: row, talk: talk).padding(.horizontal, 10)
+                        .transition(talk.launch?.id == row.last.id ? AnyTransition.identity : AnyTransition.opacity)
+                }
                 if store.typingRoom == room.id {
                     TypingRow().padding(.horizontal, 10).padding(.top, 14).transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
                 }
