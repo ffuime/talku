@@ -169,7 +169,8 @@ final class Dock {
         } else if left != 0 {
             scroll.contentOffset.y = scroll.end
         }
-        if time > 0.8 { stop() }
+        // 吹き出しの高さが決まるのが遅れても、いちばん下に着くまで続ける
+        if time > 1.2, abs(left) <= 0.5 || time > 2.5 { stop() }
     }
 }
 

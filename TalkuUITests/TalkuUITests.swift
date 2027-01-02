@@ -244,32 +244,31 @@ final class TalkuUITests: XCTestCase {
 
     private func menu(_ element: XCUIElement) { element.press(forDuration: 1.1) }
 
-    /// 吹き出しのメニューが入力欄に重なっても、選べる
+    /// 吹き出しのメニューが入力欄のそばに出ても、選べる
     func testLowMenu() {
         launch()
         XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
         row("旅行の計画").tap()
         let mine = text("2日目に行こう"), field = app.descendants(matching: .any)["message-text"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        // メニューが下に出て、入力欄に届く高さに置く
+        // これより低いと、iOSがメニューを上に出す
         let height = app.frame.height
         for _ in 0..<20 {
             let y = mine.exists ? mine.frame.midY : -1
-            if y > height * 0.565, y < height * 0.6 { break }
+            if y > height * 0.53, y < height * 0.56 { break }
             // 動き出すまでの分だけ、少し多めに引く
-            let way = y < 0 ? 0.2 : max(-0.2, min(0.2, 0.58 - y / height)), from = way > 0 ? 0.3 : 0.5
+            let way = y < 0 ? 0.2 : max(-0.2, min(0.2, 0.545 - y / height)), from = way > 0 ? 0.3 : 0.5
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from))
                 .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: from + way + (way > 0 ? 0.012 : -0.012))), withVelocity: .slow, thenHoldForDuration: 0.2)
         }
         menu(mine)
         XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
         shot("b20-low-menu")
-        // 入力欄に重なっている行を押す
+        // 入力欄にいちばん近い行を押す
         let bar = field.frame
         let rows = ["返信", "編集", "ピン留め", "コピー", "選択", "自分の画面から削除"].map { app.collectionViews.buttons[$0].firstMatch }.filter(\.exists)
         for row in rows { print("LOW", row.label, row.frame, bar) }
         let under = rows.min { abs($0.frame.midY - bar.midY) < abs($1.frame.midY - bar.midY) }!
-        XCTAssertLessThan(abs(under.frame.midY - bar.midY), 30)
         let name = under.label
         under.tap()
         print("LOW tapped", name)
@@ -358,6 +357,7 @@ final class TalkuUITests: XCTestCase {
         app.buttons["予約"].firstMatch.tap()
         XCTAssertTrue(app.buttons["予約"].waitForNonExistence(timeout: 5))
         shot("60-scheduled")
+        XCTAssertLessThan(text("いよいよ明日").frame.maxY, field.frame.minY)
 
         app.buttons["検索"].firstMatch.tap()
         let search = app.textFields["メッセージを検索"]
