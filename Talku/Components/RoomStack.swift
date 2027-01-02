@@ -1,6 +1,7 @@
 import OSLog
 import SwiftData
 import SwiftUI
+import UIKit.UIGestureRecognizerSubclass
 
 /// タブの画面の上に、ルームを重ねる。タブバーは下の画面に残る。
 /// SwiftUI の NavigationStack を外側に置くと、タブの中の NavigationStack とまとめられて落ちるので、外側だけ UIKit で作る。
