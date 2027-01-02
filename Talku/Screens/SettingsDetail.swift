@@ -5,7 +5,7 @@ import SwiftUI
 struct TalkLookScreen: View {
     @Bindable private var prefs = Prefs.shared
 
-    private static let scales = [0.85, 1, 1.15, 1.3, 1.5], corners = [(6.0, "角"), (12, "すこし"), (19, "丸")]
+    private static let scales = [0.85, 1, 1.15, 1.3, 1.5]
 
     var body: some View {
         Form {
@@ -27,12 +27,11 @@ struct TalkLookScreen: View {
             Section("自分の吹き出し") { BubbleTints(selection: $prefs.values.bubble, plain: .brandFill) }
             Section("相手の吹き出し") { BubbleTints(selection: $prefs.values.partnerBubble, plain: Color(.systemGray4)) }
             Section("吹き出しの形") {
-                Picker("吹き出しの形", selection: $prefs.values.corner) {
-                    ForEach(Self.corners, id: \.0) { Text($0.1).tag($0.0) }
+                HStack(spacing: 14) {
+                    corner(3)
+                    Slider(value: $prefs.values.corner, in: 2...22).accessibilityLabel("吹き出しの丸み")
+                    corner(11)
                 }
-                .pickerStyle(.segmented)
-                .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets())
             }
             Section {
                 Toggle(isOn: $prefs.values.showsTime) { RowLabel(title: "時刻", icon: "clock") }
@@ -43,6 +42,10 @@ struct TalkLookScreen: View {
         .tint(Color.brand)
         .navigationTitle("トーク")
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func corner(_ radius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.secondary, lineWidth: 2).frame(width: 26, height: 22)
     }
 
     /// いまの設定での見え方
@@ -134,6 +137,7 @@ struct BackdropScreen: View {
 
     var body: some View {
         ScrollView {
+            if let chosen, chosen.hasPrefix(Backdrop.photo) { blur(chosen).padding(.horizontal, 16).padding(.top, 16) }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 16) {
                 if room != nil { tile("ほかと同じ", isOn: chosen == nil, id: Backdrop.chosen("")) { Backdrop.set(nil, for: key) } }
                 tile("なし", isOn: chosen == "" || (room == nil && chosen == nil), id: "") { Backdrop.set("", for: key) }
@@ -168,6 +172,19 @@ struct BackdropScreen: View {
                 Backdrop.set(id, for: key)
             }
         }
+    }
+
+    /// 写真のぼかし具合
+    private func blur(_ id: String) -> some View {
+        HStack(spacing: 14) {
+            QIcon(name: "image", size: 22).foregroundStyle(.secondary)
+            Slider(value: Binding { Prefs.now.blurs[id] ?? 0 } set: { Prefs.shared.values.blurs[id] = $0 }, in: 0...1).tint(Color.brand).accessibilityLabel("ぼかし")
+            QIcon(name: "image", size: 22).foregroundStyle(.secondary).blur(radius: 2.5)
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 56)
+        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 26))
+        .transition(.opacity)
     }
 
     private func tile(_ title: String, isOn: Bool, id: String, pick: @escaping () -> Void) -> some View {
@@ -293,6 +310,12 @@ struct QuickEmojiScreen: View {
                                 .font(.system(size: 31))
                                 .frame(maxWidth: .infinity, minHeight: 56)
                                 .contentTransition(.opacity)
+                                .background {
+                                    if editing?.id == index {
+                                        Circle().fill(Color.brand.opacity(0.16)).overlay { Circle().strokeBorder(Color.brand, lineWidth: 2.5) }
+                                            .frame(width: 50, height: 50).transition(.scale(scale: 0.7).combined(with: .opacity))
+                                    }
+                                }
                                 .contentShape(.rect)
                         }
                         .buttonStyle(.plain)
@@ -300,6 +323,7 @@ struct QuickEmojiScreen: View {
                     }
                 }
             }
+            .animation(.snappy(duration: 0.25), value: editing?.id)
             if prefs.values.quick != Prefs.Values().quick {
                 Section { Button("はじめの6つに戻す") { withAnimation { prefs.values.quick = Prefs.Values().quick } } }
             }

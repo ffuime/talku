@@ -69,7 +69,7 @@ private struct RoomTalk: View {
         .toolbar { toolbar }
         .overlay { if room.isLocked, phase != .active { cover } }
         .quickLookPreview($talk.preview)
-        .sheet(item: $talk.sheet) { sheet($0) }
+        .sheet(item: $talk.sheet) { TalkSheet(talk: talk, sheet: $0) }
         .sheet(isPresented: $isEditing) { RoomEditor(room: room) }
         .alert("「\(room.name)」を削除しますか？", isPresented: $isDeleting) {
             Button("削除", role: .destructive) {
@@ -117,6 +117,7 @@ private struct RoomTalk: View {
                 // 上のほうを読んでいるときは動かさない。自分が送ったときは下まで行く
                 if !isAway || newest?.authorID == store.myID { goDown() }
             }
+            .onChange(of: store.typingRoom) { if store.typingRoom == room.id, !isAway { goDown() } }
             .onChange(of: lines.count(where: \.isScheduled)) { old, new in
                 if new > old { goDown() }
             }
@@ -181,20 +182,6 @@ private struct RoomTalk: View {
         }
     }
 
-    @ViewBuilder private func sheet(_ sheet: Talk.Sheet) -> some View {
-        switch sheet {
-        case .emoji(let line): EmojiSheet(selected: line.reactions[store.myID]) { if let emoji = $0 { talk.react(line, emoji) } }
-        case .tree(let id): TreeSheet(talk: talk, id: id)
-        case .schedule(let line): ScheduleSheet(talk: talk, line: line)
-        case .pins: LineSheet(talk: talk, title: "ピン留め") { $0.isPinned }
-        case .laters: LineSheet(talk: talk, title: "あとで返信") { $0.laterBy == Store.shared.myID }
-        case .media: FilesSheet(talk: talk)
-        case .search: SearchSheet(talk: talk)
-        case .backdrop: BackdropSheet(room: room)
-        case .place: PlaceSheet { talk.post(.location, data: $0) }
-        }
-    }
-
     /// アプリの切り替え画面に、ロックしたルームの中身を出さない
     private var cover: some View {
         Color.page
@@ -215,6 +202,9 @@ private struct RoomTalk: View {
             }
             VStack(spacing: 0) {
                 ForEach(rows[start...]) { TalkRowView(row: $0, talk: talk).padding(.horizontal, 10) }
+                if store.typingRoom == room.id {
+                    TypingRow().padding(.horizontal, 10).padding(.top, 14).transition(.scale(scale: 0.6, anchor: .bottomLeading).combined(with: .opacity))
+                }
             }
         }
     }

@@ -298,6 +298,30 @@ struct CameraPicker: UIViewControllerRepresentable {
     func updateUIViewController(_ picker: UIImagePickerController, context: Context) {}
 }
 
+/// ファイルを選ぶ。元の場所は、署名のしかたによって読めないことがあるので、写しを受け取る
+struct FilePicker: UIViewControllerRepresentable {
+    let done: (URL) -> Void
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        let done: (URL) -> Void
+
+        init(done: @escaping (URL) -> Void) { self.done = done }
+
+        func documentPicker(_ picker: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) { urls.forEach(done) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(done: done) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ picker: UIDocumentPickerViewController, context: Context) {}
+}
+
 /// 地図の真ん中を、送る場所にする
 struct PlaceSheet: View {
     let send: (MessageData) -> Void
@@ -329,7 +353,6 @@ struct PlaceSheet: View {
         .tint(Color.primary)
         .presentationDetents([.medium, .large])
         .presentationBackground(Color.page)
-        .interactiveDismissDisabled()
         .onAppear { manager.requestWhenInUseAuthorization() }
     }
 

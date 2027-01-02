@@ -274,6 +274,7 @@ struct LockButton: View {
     static func toggle(_ room: Room) {
         Task {
             if room.isLocked, await !Guard.shared.pass("「\(room.name)」のロックを外します") { return }
+            if !room.isLocked, await !Guard.shared.prepare() { return }
             withAnimation { Store.shared.setLocked(room, !room.isLocked) }
         }
     }
@@ -371,6 +372,9 @@ extension Date {
         let day = Date.FormatStyle.dateTime.month(.defaultDigits).day().locale(Self.japanese)
         return formatted(isThisYear ? day : day.year())
     }
+
+    /// 年も付けた日付
+    var fullDayLabel: String { formatted(.dateTime.year().month(.defaultDigits).day().locale(Self.japanese)) }
 
     /// 検索などの一覧に出す、日付と時刻
     var fullLabel: String { Calendar.current.isDateInToday(self) ? timeLabel : "\(dayOnlyLabel) \(timeLabel)" }

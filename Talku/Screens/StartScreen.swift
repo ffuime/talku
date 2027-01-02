@@ -10,16 +10,29 @@ final class ProfileDraft {
     var tint: Tint
     private(set) var image: UIImage?
     private(set) var isLoading = false
+    /// いま登録してある写真
+    @ObservationIgnored private let photo: String?
     /// 新しく選んだ写真。変えていなければ nil、外したら空
-    @ObservationIgnored private var newPhoto: String?
+    private var newPhoto: String?
     var selection: PhotosPickerItem? { didSet { load() } }
 
     init(_ person: Person? = nil) {
         name = person?.name ?? ""
         icon = person?.icon ?? "smile"
         tint = person?.color ?? .brand
-        image = person?.photo.flatMap { Faces.cached($0) }
+        photo = person?.photo
+        image = photo.flatMap { Faces.cached($0) }
     }
+
+    /// 写真がまだ手元になければ、取ってくる。そのあいだに選び直したものは、そのまま残す
+    func prepare() async {
+        guard let photo, image == nil, newPhoto == nil else { return }
+        let found = await Faces.load(photo)
+        if image == nil, newPhoto == nil { image = found }
+    }
+
+    /// アイコンと色は、写真がないときだけ選べる
+    var hasPhoto: Bool { image != nil || photo != nil && newPhoto == nil }
 
     var cleanName: String { String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(20)) }
     var profile: Store.Profile { .init(name: cleanName, icon: icon, tint: tint.rawValue, photo: newPhoto) }
@@ -49,7 +62,7 @@ struct FacePicker: View {
 
     var body: some View {
         // PhotosPicker の中身は別の場所で作られるので、見た目は先に組み立てて渡す
-        let label = FaceLabel(image: draft.image, icon: draft.icon, tint: draft.tint, isLoading: draft.isLoading)
+        let label = FaceLabel(image: draft.image, icon: draft.icon, tint: draft.tint, isLoading: draft.isLoading || draft.hasPhoto && draft.image == nil)
         PhotosPicker(selection: $draft.selection, matching: .images) { label }
             .buttonStyle(.plain)
             .accessibilityLabel("写真を選ぶ")
@@ -67,7 +80,7 @@ private struct FaceLabel: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                QIcon(name: icon, style: .fill, size: 68).foregroundStyle(tint.color)
+                QIcon(name: icon, style: .fill, size: 68).foregroundStyle(tint.color).opacity(isLoading ? 0 : 1)
             }
             if isLoading { ProgressView() }
         }

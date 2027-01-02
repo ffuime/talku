@@ -56,6 +56,8 @@ struct Reactions: View {
     let isMine: Bool
     /// 写真の内側に収める。横に送る写真では、はみ出すと切れてしまう
     var isInside = false
+    /// 下の吹き出しを、丸の形にくりぬくための型。背景が何でも、丸の周りがすき間に見える
+    var isCut = false
 
     private var members: [String] {
         let me = Store.shared.myID
@@ -79,21 +81,39 @@ struct Reactions: View {
         HStack(spacing: -Self.overlap) {
             ForEach(members, id: \.self) { member in
                 let isMe = member == Store.shared.myID, shape = ThoughtShape(isLeading: !isMe)
+                if isCut {
+                    shape.fill(.black).stroke(.black, lineWidth: 4).frame(width: Self.size, height: Self.size)
+                        .transition(.scale(scale: 0.2, anchor: isMe ? .bottomTrailing : .bottomLeading))
+                } else {
                 Button { if isMe, let emoji = line.reactions[member] { talk.react(line, emoji) } } label: {
                     Text(line.reactions[member] ?? "")
                         .font(.system(size: 20))
                         .frame(width: Self.size, height: Self.size)
-                        .background {
-                            shape.stroke(Color.page, lineWidth: 4)
-                            shape.fill(isMe ? Color.bubble : Color.partnerBubble)
-                        }
+                        .background { shape.fill(isMe ? Color.bubble : Color.partnerBubble) }
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
                 .transition(.scale(scale: 0.2, anchor: isMe ? .bottomTrailing : .bottomLeading).combined(with: .opacity))
+                }
             }
         }
         .offset(x: isMine ? shift : -shift, y: isInside ? -20 : -27)
+    }
+}
+
+/// リアクションの丸の所だけ、くりぬく
+private struct Reacted: ViewModifier {
+    let line: Line
+    let talk: Talk
+    let isMine: Bool
+    var isInside = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: isMine ? .topLeading : .topTrailing) {
+                Reactions(line: line, talk: talk, isMine: isMine, isInside: isInside, isCut: true).blendMode(.destinationOut).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .compositingGroup()
     }
 }
 
@@ -195,6 +215,8 @@ struct MessageRow: View {
                 Album(row: row, talk: talk)
             } else {
                 BubbleView(row: row, talk: talk)
+                    .modifier(Reacted(line: line, talk: talk, isMine: isMine))
+                    .opacity(line.isWaiting ? 0.5 : 1)
                     .modifier(Held(line: line, row: row, talk: talk))
                     .overlay(alignment: isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: isMine) }
                     .padding(.top, hasReactions ? Reactions.space : 0)
@@ -229,7 +251,7 @@ struct MessageRow: View {
                 }
                 .foregroundStyle(Color.brand)
             } else if row.lines.contains(where: { !$0.isSent }) {
-                QIcon(name: "clock", size: 13).accessibilityElement().accessibilityLabel("送信待ち")
+                ProgressView().controlSize(.mini).frame(width: 13, height: 13).accessibilityElement().accessibilityLabel("送信中")
             } else if let time = row.time {
                 if row.isRead, Prefs.now.showsRead { Text("既読") }
                 if Prefs.now.showsTime { Text(time).monospacedDigit() }
@@ -248,6 +270,35 @@ struct MessageRow: View {
     }
 }
 
+/// 相手が文字を打っているあいだの「…」。点が1つずつ弾む
+struct TypingRow: View {
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 5) {
+            Face(person: Store.shared.partner, size: MessageRow.faceSize)
+            TimelineView(.animation) { time in
+                HStack(spacing: 5) {
+                    ForEach(0..<3, id: \.self) { index in
+                        Circle().fill(Color.partnerBubbleText.opacity(0.45)).frame(width: 8, height: 8).offset(y: -Self.height(time.date, index))
+                    }
+                }
+            }
+            .padding(.horizontal, 15)
+            .frame(height: 38)
+            .padding(.bottom, BubbleShape.tail)
+            .background { BubbleShape(isMine: false, hasTail: true, corner: Prefs.now.corner).fill(Color.partnerBubble) }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement()
+        .accessibilityLabel("入力中")
+    }
+
+    /// 1.2秒でひと回り。1つが上がって戻ってから、次が上がる
+    private static func height(_ date: Date, _ index: Int) -> CGFloat {
+        let now = date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.2) - Double(index) * 0.18
+        return now > 0 && now < 0.42 ? sin(now / 0.42 * .pi) * 7 : 0
+    }
+}
+
 /// 返信している相手のメッセージ
 private struct QuoteView: View {
     let quote: TalkRow.Quote
@@ -258,6 +309,7 @@ private struct QuoteView: View {
         Button { if let id = quote.id { talk.jump = id } } label: {
             HStack(spacing: 7) {
                 Capsule().fill(isOnColor ? Color.bubbleText.opacity(0.7) : Color.brand).frame(width: 3)
+                if let author = quote.author { Face(person: Store.shared.people[author], size: 26) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(quote.name).font(.ui(.caption, .semibold))
                     Text(quote.text).font(.ui(.caption)).lineLimit(2).opacity(0.8)
@@ -366,6 +418,8 @@ private struct Album: View {
                 HStack(alignment: .bottom, spacing: Self.spacing) {
                     ForEach(row.lines) { line in
                         PhotoTile(line: line, spots: talk.spots, size: Self.size(line)) { talk.open(line) }
+                            .modifier(Reacted(line: line, talk: talk, isMine: row.isMine, isInside: true))
+                            .opacity(line.isWaiting ? 0.5 : 1)
                             .modifier(Held(line: line, row: row, talk: talk))
                             .overlay(alignment: row.isMine ? .topLeading : .topTrailing) { Reactions(line: line, talk: talk, isMine: row.isMine, isInside: true) }
                             .id(line.id)

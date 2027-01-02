@@ -82,6 +82,9 @@ struct SettingsScreen: View {
                             Text("1時間後").tag(3600)
                         } label: { RowLabel(title: "ロックするまで", icon: "hourglass") }
                     }
+                    Button(action: changePasscode) {
+                        LabeledContent { Text(Passcode.shared.isSet ? "設定済み" : "なし") } label: { RowLabel(title: "パスワード", icon: "password") }
+                    }
                 }
 
                 Section("トークルーム") {
@@ -91,10 +94,9 @@ struct SettingsScreen: View {
                 }
 
                 Section("このアプリ") {
-                    LabeledContent("バージョン", value: Self.version)
-                    if let url = URL(string: "https://ffui.me/qicons/") {
-                        Link(destination: url) { LabeledContent("アイコン") { Text(verbatim: "Qicons") } }.foregroundStyle(Color.primary)
-                    }
+                    NavigationLink { AboutScreen() } label: { RowLabel(title: "アプリ情報", icon: "info") }
+                    NavigationLink { PaperScreen(paper: .terms) } label: { RowLabel(title: "利用規約", icon: "file-text") }
+                    NavigationLink { PaperScreen(paper: .privacy) } label: { RowLabel(title: "プライバシーポリシー", icon: "shield-check") }
                     if let problem = store.problem { Text(problem).font(.ui(.footnote)).foregroundStyle(.red) }
                 }
             }
@@ -129,15 +131,22 @@ struct SettingsScreen: View {
         .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
     }
 
-    /// 掛けるときも外すときも、本人かを確かめる
+    /// 掛けるときはパスワードを決めてもらい、外すときは本人かを確かめる
     private func setLock(_ isOn: Bool) {
-        Task { if await Guard.shared.pass(isOn ? "アプリにロックを掛けます" : "アプリのロックを外します") { prefs.values.locksApp = isOn } }
+        Task {
+            if isOn, await !Guard.shared.prepare() { return }
+            if !isOn, await !Guard.shared.pass("アプリのロックを外します") { return }
+            prefs.values.locksApp = isOn
+        }
     }
 
-    private static var version: String {
-        let info = Bundle.main.infoDictionary
-        return "\(info?["CFBundleShortVersionString"] as? String ?? "") (\(info?["CFBundleVersion"] as? String ?? ""))"
+    private func changePasscode() {
+        Task {
+            if Passcode.shared.isSet, await !Guard.shared.pass("パスワードを変えます") { return }
+            _ = await Passcode.shared.create()
+        }
     }
+
 }
 
 struct ProfileScreen: View {
@@ -149,19 +158,20 @@ struct ProfileScreen: View {
             Section {
                 VStack(spacing: 6) {
                     FacePicker(draft: draft)
-                    if draft.image != nil { TextButton("写真を外す") { draft.removePhoto() } }
+                    if draft.hasPhoto { TextButton("写真を外す") { draft.removePhoto() } }
                 }
                 .frame(maxWidth: .infinity)
             }
             .listRowBackground(Color.clear)
             Section("名前") { TextField("名前", text: $draft.name) }
-            if draft.image == nil {
+            if !draft.hasPhoto {
                 Section("アイコン") { IconGrid(icons: IconCatalog.avatar, style: .fill, tint: draft.tint, selection: $draft.icon) }
                 Section("カラー") { TintGrid(selection: $draft.tint) }
             }
         }
         .formLook()
         .tint(Color.brand)
+        .task { await draft.prepare() }
         .navigationTitle("アカウント")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

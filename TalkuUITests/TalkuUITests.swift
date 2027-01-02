@@ -278,9 +278,21 @@ final class TalkuUITests: XCTestCase {
 
         // キーボードの代わりにスタンプ
         app.buttons["スタンプ"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["スタンプを追加"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
         shot("56-stickers")
-        XCTAssertTrue(app.buttons["ハート"].firstMatch.isHittable)
+        // お気に入りに入れると、その分け方に並ぶ
+        menu(app.buttons["ハート"].firstMatch)
+        XCTAssertTrue(app.buttons["カテゴリ"].waitForExistence(timeout: 5))
+        shot("56-stickers-menu")
+        app.buttons.matching(NSPredicate(format: "label == 'お気に入り'")).allElementsBoundByIndex.last?.tap()
+        XCTAssertTrue(app.buttons["カテゴリ"].waitForNonExistence(timeout: 5))
+        app.buttons["お気に入り"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
+        shot("56-stickers-liked")
+        app.buttons["アップロード"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["スタンプを追加"].waitForExistence(timeout: 5))
+        app.buttons["Qicons"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
         let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.2)
         shot("56-stickers-scrolled")
@@ -344,6 +356,81 @@ final class TalkuUITests: XCTestCase {
         app.buttons["返信ツリー"].firstMatch.tap()
         XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
         shot("67-tree")
+        // シートの中で送ると、いちばん下のメッセージへの返信になり、つながりの最後に並ぶ
+        let inside = app.descendants(matching: .any).matching(identifier: "message-text").allElementsBoundByIndex.first(where: \.isHittable)
+        inside?.tap()
+        inside?.typeText("tree")
+        app.buttons.matching(NSPredicate(format: "label == '送信'")).allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+        shot("67-tree-sent")
+        let other = app.buttons.matching(NSPredicate(format: "label CONTAINS 'ほかの返信'")).firstMatch
+        if other.exists { other.tap() }
+        shot("67-tree-open")
+    }
+
+    /// パスワードのロック、アプリ情報、規約、背景の写真
+    func testMore() {
+        launch("-asks", "YES", "-photo", "YES")
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+        func code(_ digits: String) { for digit in digits { app.buttons[String(digit)].firstMatch.tap() } }
+        app.buttons["設定"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["閉じる"].waitForExistence(timeout: 5))
+        open("パスワード")
+        XCTAssertTrue(text("新しいパスワード").waitForExistence(timeout: 5))
+        code("12")
+        shot("b1-passcode-new")
+        code("34")
+        XCTAssertTrue(text("もう一度入力").waitForExistence(timeout: 5))
+        code("1234")
+        XCTAssertTrue(text("もう一度入力").waitForNonExistence(timeout: 5))
+        for (title, name) in [("アプリ情報", "b2-about"), ("利用規約", "b3-terms"), ("プライバシーポリシー", "b4-privacy")] {
+            open(title)
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 5), title)
+            shot(name)
+            app.navigationBars[title].buttons.firstMatch.tap()
+            XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 5))
+        }
+        app.swipeDown(velocity: .fast)
+        app.swipeDown(velocity: .fast)
+        open("背景")
+        XCTAssertTrue(app.sliders["ぼかし"].waitForExistence(timeout: 5))
+        shot("b5-blur")
+        app.navigationBars["背景"].buttons.firstMatch.tap()
+        open("トーク")
+        XCTAssertTrue(app.sliders["吹き出しの丸み"].waitForExistence(timeout: 5))
+        app.sliders["吹き出しの丸み"].adjust(toNormalizedSliderPosition: 0.3)
+        shot("b6-corner")
+        app.navigationBars["トーク"].buttons.firstMatch.tap()
+        open("リアクション")
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH '2つ目'")).firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["絵文字"].waitForExistence(timeout: 5))
+        shot("b7-slot")
+        app.navigationBars["絵文字"].buttons.firstMatch.tap()
+        app.navigationBars["リアクション"].buttons.firstMatch.tap()
+        // アカウントを2回開いても、写真が出ている
+        for _ in 0..<2 {
+            app.swipeDown(velocity: .fast)
+            app.buttons.matching(NSPredicate(format: "label CONTAINS '源'")).allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+            XCTAssertTrue(app.navigationBars["アカウント"].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.buttons["写真を外す"].waitForExistence(timeout: 5))
+            shot("b8-account")
+            app.navigationBars["アカウント"].buttons.firstMatch.tap()
+        }
+        app.buttons["閉じる"].firstMatch.tap()
+
+        // ロックしたルームは、パスワードを入れると開く
+        row("ヒミツのこと").tap()
+        XCTAssertTrue(text("パスワードを入力").waitForExistence(timeout: 10))
+        code("1111")
+        XCTAssertTrue(text("パスワードを入力").waitForExistence(timeout: 5))
+        shot("b9-passcode-ask")
+        code("1234")
+        XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 10))
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 5))
+        row("旅行の計画").tap()
+        XCTAssertTrue(app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 5))
+        app.swipeDown()
+        shot("b10-photo-room")
     }
 
     /// まとめて送った写真、大きく見る画面
@@ -399,6 +486,10 @@ final class TalkuUITests: XCTestCase {
         app.buttons["記念日"].firstMatch.tap()
         XCTAssertTrue(text("11ヶ月").waitForExistence(timeout: 5))
         shot("70-dates")
+        app.buttons["もっと見る"].firstMatch.tap()
+        XCTAssertTrue(text("500日目").waitForExistence(timeout: 5))
+        shot("70-dates-more")
+        app.swipeDown(velocity: .fast)
         app.buttons["追加"].firstMatch.tap()
         let name = app.textFields["記念日の名前"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -529,6 +620,17 @@ final class TalkuUITests: XCTestCase {
         row("メイン").tap()
         let field = app.descendants(matching: .any)["message-text"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5))
+        // 相手が打ち始めると、「…」が出る
+        var live = URLRequest(url: URL(string: "ws://127.0.0.1:8787/socket")!)
+        live.setValue("Bearer \(token ?? "")", forHTTPHeaderField: "Authorization")
+        let socket = URLSession.shared.webSocketTask(with: live)
+        socket.resume()
+        socket.send(.string("{\"typing\":\"\(main)\",\"isOn\":true}")) { _ in }
+        XCTAssertTrue(app.descendants(matching: .any)["入力中"].firstMatch.waitForExistence(timeout: 8))
+        shot("43-typing")
+        socket.send(.string("{\"typing\":\"\(main)\",\"isOn\":false}")) { _ in }
+        XCTAssertTrue(app.descendants(matching: .any)["入力中"].firstMatch.waitForNonExistence(timeout: 8))
+        socket.cancel()
         field.tap()
         field.typeText("yes")
         app.buttons["送信"].firstMatch.tap()

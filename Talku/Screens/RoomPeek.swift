@@ -90,14 +90,6 @@ private struct RoomPreview: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                RoomIcon(icon: room.icon, tint: room.tint, size: 34)
-                Text(room.name).font(.ui(.headline)).lineLimit(1)
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            Divider()
             if room.isLocked {
                 QIcon(name: "lock-4", style: .fill, size: 44).foregroundStyle(.tertiary).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if rows.isEmpty {

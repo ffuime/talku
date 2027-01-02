@@ -61,9 +61,8 @@ struct InputBar: View {
             }
             .ignoresSafeArea()
         }
-        .fileImporter(isPresented: $isPickingFile, allowedContentTypes: [.item]) { result in
-            if case .success(let url) = result { talk.post(fileAt: url) }
-        }
+        .sheet(isPresented: $isPickingFile) { FilePicker { talk.post(fileAt: $0) }.ignoresSafeArea() }
+        .onDisappear { Store.shared.tellTyping(talk.room.id, false) }
         .onDisappear { if recorder.isOn { recorder.cancel() } }
     }
 
@@ -125,7 +124,10 @@ struct InputBar: View {
                 .lineLimit(1...7)
                 .focused($isFocused)
                 .submitLabel(Prefs.now.returnSends ? .send : .return)
-                .onChange(of: talk.text) { sendOnReturn($0, $1) }
+                .onChange(of: talk.text) {
+                    sendOnReturn($0, $1)
+                    if talk.mode?.isEditing != true { Store.shared.tellTyping(talk.room.id, !talk.cleanText.isEmpty) }
+                }
                 .padding(.leading, 18)
                 // 日本語を入れると1行が少し高くなる。それでも枠の高さが変わらないように、余白は小さめにしておく
                 .padding(.vertical, 10)
@@ -313,86 +315,6 @@ struct MentionList: View {
             }
         }
         .animation(.snappy(duration: 0.22), value: found.map(\.id))
-    }
-}
-
-/// キーボードの代わりに出る、スタンプの一覧
-struct StickerPanel: View {
-    let talk: Talk
-
-    private let store = Store.shared
-    @State private var isAdding = false
-    @State private var photo: PhotosPickerItem?
-    @State private var deleting: StickerItem?
-    /// 背景を抜いている途中
-    @State private var isWorking = false
-
-    var body: some View {
-        ScrollView {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
-                Button { isAdding = true } label: {
-                    QIcon(name: "plus", size: 28)
-                        .foregroundStyle(.secondary)
-                        .opacity(isWorking ? 0 : 1)
-                        .overlay { if isWorking { ProgressView() } }
-                        .frame(maxWidth: .infinity, minHeight: 78)
-                        .background(Color.primary.opacity(0.06), in: .rect(cornerRadius: 18))
-                }
-                .disabled(isWorking)
-                .accessibilityLabel("スタンプを追加")
-                ForEach(store.stickers) { item in
-                    Button { send(item) } label: {
-                        StickerView(key: item.key).frame(maxWidth: .infinity).frame(height: 78).contentShape(.rect)
-                    }
-                    .contextMenu {
-                        Button(role: .destructive) { deleting = item } label: { Label("削除", image: "q-trash") }.tint(.red)
-                    }
-                    .accessibilityLabel("スタンプ")
-                }
-                ForEach(IconCatalog.stickers, id: \.icon) { item in
-                    Button { talk.post(.sticker, data: MessageData(icon: item.icon, tint: item.tint.rawValue)) } label: {
-                        QIcon(name: item.icon, style: .duotone, size: 54)
-                            .foregroundStyle(item.tint.color)
-                            .frame(maxWidth: .infinity, minHeight: 78)
-                            .contentShape(.rect)
-                    }
-                    .accessibilityLabel(IconCatalog.names[item.icon] ?? item.icon)
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-        }
-        .scrollIndicators(.hidden)
-        .scrollEdgeEffectHidden(true, for: .all)
-        .clipped()
-        .photosPicker(isPresented: $isAdding, selection: $photo, matching: .images)
-        .onChange(of: photo) {
-            guard let item = photo else { return }
-            photo = nil
-            isWorking = true
-            Task {
-                defer { isWorking = false }
-                guard let data = try? await item.loadTransferable(type: Data.self), let art = await Files.sticker(data) else {
-                    store.notice = "画像を読み込めませんでした。"
-                    return
-                }
-                store.addSticker(art)
-            }
-        }
-        .alert("スタンプを削除しますか？", isPresented: $deleting.isPresent(), presenting: deleting) { item in
-            Button("削除", role: .destructive) { store.deleteSticker(item) }
-            Button("キャンセル", role: .cancel) {}
-        } message: { _ in
-            Text("2人ともの一覧から消えます。")
-        }
-    }
-
-    private func send(_ item: StickerItem) {
-        Task {
-            guard let image = await Files.image(item.key, maxPixel: 512) else { return }
-            talk.post(.sticker, data: MessageData(key: item.key, width: image.size.width, height: image.size.height))
-        }
     }
 }
 

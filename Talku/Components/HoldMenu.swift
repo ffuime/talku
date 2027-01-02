@@ -385,7 +385,7 @@ private struct Palette: View {
         if isMine, line.kind == .text { main.append(edit) }
         main.append(MenuRow(title: line.isPinned ? "ピン留めを外す" : "ピン留め", icon: line.isPinned ? "pin-off" : "pin") { talk.setPinned(line, !line.isPinned) })
         main += copy
-        main.append(MenuRow(title: "選択", icon: "cursor") { withAnimation { talk.selection = Set(row.lines.map(\.id)) } })
+        if !talk.isThread { main.append(MenuRow(title: "選択", icon: "cursor") { withAnimation { talk.selection = Set(row.lines.map(\.id)) } }) }
         var red = [MenuRow(title: "自分の画面から削除", icon: "trash", isRed: true) { talk.hide([line.id]) }]
         if row.unsendable.contains(line.id) { red.append(unsend) }
         return [main, red]

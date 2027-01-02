@@ -1,3 +1,4 @@
+import CoreImage.CIFilterBuiltins
 import SwiftUI
 
 /// 使い方の設定。この端末だけのもの
@@ -43,8 +44,14 @@ final class Prefs {
         var showsRead = true
         /// ルームの番号と、その背景。空の番号は、決めていないルームすべて
         var backdrops: [String: String] = [:]
+        /// 背景の写真と、そのぼかし具合(0から1)
+        var blurs: [String: Double] = [:]
         /// 長押しのメニューにすぐ出す絵文字
         var quick = ["❤️", "👍", "😂", "🥺", "😮", "🎉"]
+        /// スタンプの画面。お気に入りと、自分で作ったカテゴリ
+        var stickerTab = "icons"
+        var likedStickers: [String] = []
+        var boxes: [StickerBox] = []
         var doubleTap = DoubleTap.none
         var vibrates = true
         var returnSends = false
@@ -80,11 +87,11 @@ final class Prefs {
     /// 自分の吹き出し
     static var bubble: Color { Prefs.now.bubble?.color ?? .brandFill }
     static var bubbleText: Color { Prefs.now.bubble?.textColor ?? .white }
-    /// 相手の吹き出し。背景が透けると読みにくいので、薄い色を混ぜた不透明な色にする
+    /// 相手の吹き出し。背景が少し透ける
     static var partnerBubble: Color {
         if let tint = Prefs.now.partnerBubble { return tint.color }
         let light = Look.shared.light.page, dark = Look.shared.dark.page
-        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark).mixed(.white, 0.14) : UIColor(hex: light).mixed(.black, 0.085) })
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark).mixed(.white, 0.2).withAlphaComponent(0.7) : UIColor(hex: light).mixed(.black, 0.12).withAlphaComponent(0.7) })
     }
     static var partnerBubbleText: Color { Prefs.now.partnerBubble?.textColor ?? .primary }
 }
@@ -149,6 +156,17 @@ struct Backdrop: Identifiable, Equatable {
     private static var folder: URL { URL.applicationSupportDirectory.appending(path: "backdrops", directoryHint: .isDirectory) }
     static func url(_ id: String) -> URL { folder.appending(path: "\(id).jpg") }
 
+    private static let painter = CIContext()
+
+    /// 写真を、先にぼかした絵にしておく。画面の上でぼかすと、スクロールが重くなる
+    nonisolated static func picture(_ url: URL, blur: Double) -> UIImage? {
+        guard blur > 0.01 else { return UIImage(contentsOfFile: url.path(percentEncoded: false))?.preparingForDisplay() }
+        guard let source = CIImage(contentsOf: url) else { return nil }
+        let long = max(source.extent.width, source.extent.height), small = source.transformed(by: CGAffineTransform(scaleX: min(1, 900 / long), y: min(1, 900 / long)))
+        let soft = small.clampedToExtent().applyingGaussianBlur(sigma: blur * blur * 34 + 0.5).cropped(to: small.extent)
+        return painter.createCGImage(soft, from: small.extent).map { UIImage(cgImage: $0) }
+    }
+
     /// 選んだ写真を置いて、その名前を返す
     static func keep(_ data: Data) async -> String? {
         guard let photo = await Files.photo(data, .standard) else { return nil }
@@ -161,6 +179,7 @@ struct Backdrop: Identifiable, Equatable {
     @MainActor static func set(_ id: String?, for room: String) {
         withAnimation { Prefs.shared.values.backdrops[room] = id }
         let used = Set(Prefs.now.backdrops.values)
+        Prefs.shared.values.blurs = Prefs.now.blurs.filter { used.contains($0.key) }
         for file in (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         where !used.contains(file.deletingPathExtension().lastPathComponent) { try? FileManager.default.removeItem(at: file) }
     }
@@ -173,12 +192,15 @@ struct BackdropView: View {
 
     var body: some View {
         if id.hasPrefix(Backdrop.photo) {
+            let blur = Prefs.now.blurs[id] ?? 0
             Color.page
                 .overlay { if let image { Image(uiImage: image).resizable().scaledToFill() } }
+                // ぼかすほど、ライトでは明るく、ダークでは暗くする
+                .overlay { Color(.systemBackground).opacity(blur * 0.55) }
                 .clipped()
-                .task(id: id) {
+                .task(id: "\(id) \(blur)") {
                     let url = Backdrop.url(id)
-                    image = await Task.detached { UIImage(contentsOfFile: url.path(percentEncoded: false))?.preparingForDisplay() }.value
+                    if let made = await Task.detached(operation: { Backdrop.picture(url, blur: blur) }).value, !Task.isCancelled { image = made }
                 }
         } else if let found = Backdrop.all.first(where: { $0.id == id }) {
             LinearGradient(colors: [found.top, found.bottom], startPoint: .top, endPoint: .bottom)

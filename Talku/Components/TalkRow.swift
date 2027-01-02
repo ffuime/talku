@@ -23,6 +23,7 @@ struct TalkRow: Identifiable, Equatable {
 
     struct Quote: Equatable {
         let id: String?
+        var author: String?
         let name: String
         let text: String
     }
@@ -76,7 +77,7 @@ struct TalkRow: Identifiable, Equatable {
             rows[index].quote = rows[index].lines.first { $0.replyID != nil }.flatMap { line in
                 guard let id = line.replyID else { return nil }
                 guard let target = known[id] ?? store.message(id).map(Line.init) else { return Quote(id: nil, name: "返信", text: "消えたメッセージ") }
-                return Quote(id: id, name: store.people[target.authorID]?.name ?? "", text: target.summary)
+                return Quote(id: id, author: target.authorID, name: store.people[target.authorID]?.name ?? "", text: target.summary)
             }
             rows[index].trees = Set(rows[index].lines.filter { $0.replyID != nil || replied.contains($0.id) }.map(\.id))
             rows[index].unsendable = Set(rows[index].lines.filter { line in

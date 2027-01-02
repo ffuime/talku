@@ -114,6 +114,15 @@ await wait(200)
 await sync(a.token, 0, { t: 'send', id: randomUUID(), room: main, text: '見てる？' })
 assert.equal((await settle(1)).length, 0)
 assert.deepEqual([heard[0], /^\d+$/.test(heard[1])], ['pong', true])
+// 入力中は、相手にだけそのまま届く
+const own = new WebSocket(server.replace('http', 'ws') + '/socket', { headers: { Authorization: `Bearer ${a.token}` } }), echoes = []
+own.onmessage = e => echoes.push(e.data)
+await new Promise((ok, no) => { own.onopen = ok; own.onerror = no })
+heard.length = 0
+own.send(JSON.stringify({ typing: main, isOn: true })); own.send(JSON.stringify({ typing: 5, isOn: true })); own.send('{')
+await wait(300)
+assert.deepEqual([heard.map(x => JSON.parse(x)), echoes], [[{ typing: main, isOn: true }], []])
+own.close()
 ws.close()
 
 // つぶやきと状況

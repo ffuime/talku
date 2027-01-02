@@ -24,9 +24,21 @@ import SwiftUI
 
         let container = try! ModelContainer(for: Room.self, Message.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
         let context = container.mainContext
-        Guard.shared.alwaysPasses = true
+        // -asks YES を渡すと、ロックの画面も本物と同じに出す
+        Guard.shared.alwaysPasses = !UserDefaults.standard.bool(forKey: "asks")
+        Passcode.shared.reset()
         // 見た目の設定が、前の回から残らないようにする
         for key in ["look.mode", "look.light", "look.dark", "look.font", Prefs.key] { UserDefaults.standard.removeObject(forKey: key) }
+        // -photo YES を渡すと、写真の背景にする
+        if UserDefaults.standard.bool(forKey: "photo") {
+            let url = Backdrop.url("photo-demo")
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? face("fox", UIColor(hex: 0x3A6EA5), UIColor(hex: 0xF4B860)).jpegData(compressionQuality: 0.9)?.write(to: url)
+            Prefs.shared.values.backdrops[""] = "photo-demo"
+            Prefs.shared.values.blurs["photo-demo"] = 0.5
+        } else {
+            Prefs.shared.values = Prefs.Values()
+        }
         // -server を渡すと、見本は入れずに手元のサーバーへつなぐ
         if let server = UserDefaults.standard.string(forKey: "server").flatMap({ URL(string: $0) }) {
             Store.shared.start(context, file: nil, server: server)

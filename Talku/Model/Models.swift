@@ -278,6 +278,8 @@ struct Line: Identifiable, Equatable {
 
     var isScheduled: Bool { seq == Message.scheduled }
     var isSent: Bool { seq < Message.waiting }
+    /// サーバーに届くのを待っている
+    var isWaiting: Bool { !isSent && !isScheduled }
     /// トークの画面での行の番号。まとめて送った写真は、みんな同じ行に入る
     var rowID: String { kind == .image ? data.group ?? id : id }
 

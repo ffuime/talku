@@ -54,7 +54,14 @@ final class Talk {
     @ObservationIgnored private var draft = ""
     private var store: Store { Store.shared }
 
-    init(room: Room) { self.room = room }
+    /// 返信ツリーの中か。中では、何も選ばなければ tail への返信になる
+    let isThread: Bool
+    @ObservationIgnored var tail: String?
+
+    init(room: Room, isThread: Bool = false) {
+        self.room = room
+        self.isThread = isThread
+    }
 
     // MARK: スタンプの画面
 
@@ -123,6 +130,7 @@ final class Talk {
             return
         }
         var way = way
+        way.reply = way.reply ?? tail
         if case .reply(let line) = mode {
             way.reply = line.id
             set(nil)
@@ -133,6 +141,7 @@ final class Talk {
 
     func post(_ kind: MessageKind = .text, text: String = "", data: MessageData? = nil, file: Data? = nil, way: Store.Way = .init()) {
         var way = way
+        way.reply = way.reply ?? tail
         if case .reply(let line) = mode {
             way.reply = line.id
             set(nil)

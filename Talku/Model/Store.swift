@@ -674,6 +674,7 @@ final class Store {
                         if let message = known[row.id] { context.delete(message) }
                         continue
                     }
+                    if row.author != myID, row.due == nil, known[row.id] == nil { stopHearing(row.room) }
                     let message = known[row.id] ?? Message(id: row.id, roomID: row.room, authorID: row.author, kind: MessageKind(rawValue: row.kind) ?? .text, data: row.data)
                     message.text = row.text
                     message.seq = row.due == nil ? row.seq : Message.scheduled
@@ -742,6 +743,37 @@ final class Store {
         socket.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
     }
 
+    // MARK: 入力中
+
+    private struct Typing: Codable { let typing: String, isOn: Bool }
+
+    /// 相手が文字を打っているルーム
+    private(set) var typingRoom: String?
+    @ObservationIgnored private var typingEnd: Task<Void, Never>?
+    @ObservationIgnored private var toldTyping: (room: String, at: Date)?
+
+    /// 自分が打っていることを、相手の画面に伝える。続けて打つあいだは、3秒ごとにしか送らない
+    func tellTyping(_ room: String, _ isOn: Bool) {
+        if isOn, let toldTyping, toldTyping.room == room, Date().timeIntervalSince(toldTyping.at) < 3 { return }
+        if !isOn, toldTyping?.room != room { return }
+        toldTyping = isOn ? (room, Date()) : nil
+        guard let socket, let data = try? JSONEncoder().encode(Typing(typing: room, isOn: isOn)) else { return }
+        socket.send(.string(String(decoding: data, as: UTF8.self))) { _ in }
+    }
+
+    /// 合図が6秒来なければ、打つのをやめたものとする
+    private func hear(_ signal: Typing) {
+        typingEnd?.cancel()
+        guard signal.isOn else { return stopHearing(signal.typing) }
+        withAnimation(.snappy(duration: 0.3)) { typingRoom = signal.typing }
+        typingEnd = Task {
+            try? await Task.sleep(for: .seconds(6))
+            if !Task.isCancelled { stopHearing(signal.typing) }
+        }
+    }
+
+    private func stopHearing(_ room: String) { if typingRoom == room { withAnimation(.snappy(duration: 0.3)) { typingRoom = nil } } }
+
     func connect() {
         guard isOn, !isOffline, link == nil else { return }
         link = Task { await listen() }
@@ -774,7 +806,10 @@ final class Store {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
                     delay = 1
-                    if case .string(let text) = message, let rev = Int(text), rev > state.rev { Task { await sync() } }
+                    guard case .string(let text) = message else { continue }
+                    if let rev = Int(text) {
+                        if rev > state.rev { Task { await sync() } }
+                    } else if let signal = try? JSONDecoder().decode(Typing.self, from: Data(text.utf8)) { hear(signal) }
                 }
             } catch {}
             ping.cancel()

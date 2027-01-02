@@ -44,8 +44,25 @@ final class Guard {
         return true
     }
 
+    /// まずFace ID。通らなければ、決めてあるパスワードを入れてもらう
     func pass(_ reason: String) async -> Bool {
         if alwaysPasses { return true }
+        guard Passcode.shared.isSet else { return await passDevice(reason) }
+        let context = LAContext()
+        context.localizedFallbackTitle = "パスワードを入力"
+        if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
+           (try? await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)) == true { return true }
+        return await Passcode.shared.ask()
+    }
+
+    /// ロックを掛ける前に呼ぶ。パスワードがまだなければ、決めてもらう
+    func prepare() async -> Bool {
+        if Passcode.shared.isSet || alwaysPasses { return true }
+        return await Passcode.shared.create()
+    }
+
+    /// Face IDか、iPhoneのパスコード
+    func passDevice(_ reason: String) async -> Bool {
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
@@ -58,7 +75,7 @@ final class Guard {
     /// アプリ全体のロックを外す
     func passApp() async -> Bool {
         // iPhoneのパスコードを外したあとに、閉じ込められないようにする
-        if !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) { return true }
+        if !Passcode.shared.isSet, !LAContext().canEvaluatePolicy(.deviceOwnerAuthentication, error: nil) { return true }
         return await pass("Talkuを開きます")
     }
 

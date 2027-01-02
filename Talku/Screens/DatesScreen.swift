@@ -40,7 +40,7 @@ enum Days {
             return calendar.date(byAdding: .day, value: number - 1, to: start).map { ("\(number)日目", $0) }
         }
         let month = max(1, calendar.dateComponents([.month], from: start, to: today).month ?? 0)
-        let months = (month...(month + 13)).compactMap { number -> (title: String, day: Date)? in
+        let months = (month...(month + max(13, count))).compactMap { number -> (title: String, day: Date)? in
             calendar.date(byAdding: .month, value: number, to: start).map { (number % 12 == 0 ? "\(number / 12)周年" : span(number), $0) }
         }
         let coming = (days + months).filter { $0.day >= today }.sorted { $0.day < $1.day }
@@ -72,6 +72,8 @@ struct DatesScreen: View {
     @Environment(\.dismiss) private var dismiss
     @State private var editor: Editor?
     @State private var deleting: Anniversary?
+    /// 節目を並べる数。「もっと見る」で増える
+    @State private var count = 4
     /// 払いきって、端まで動いて消えている行。確認をやめたら戻す
     @State private var awayID: String?
 
@@ -101,13 +103,17 @@ struct DatesScreen: View {
                 Section { counter }.listRowBackground(Color.clear).listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 if let start, let day = Days.date(start.day) {
                     Section {
-                        ForEach(Days.milestones(from: day), id: \.title) { item in
+                        ForEach(Days.milestones(from: day, count: count), id: \.title) { item in
                             HStack {
                                 Text(item.title).font(.ui(.body, .medium))
                                 Spacer()
-                                days(item.day, note: item.day.dayOnlyLabel)
+                                days(item.day, note: count > 4 ? item.day.fullDayLabel : item.day.dayOnlyLabel)
                             }
                         }
+                        Button { withAnimation { count += 10 } } label: {
+                            Text("もっと見る").font(.ui(.subheadline, .medium)).foregroundStyle(Color.brand).frame(maxWidth: .infinity).contentShape(.rect)
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 if !items.isEmpty {

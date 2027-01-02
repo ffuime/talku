@@ -149,41 +149,6 @@ private struct FileRow: View {
     }
 }
 
-/// 返信のつながり。返信は、元のメッセージの下に字下げして並べる
-struct TreeSheet: View {
-    let talk: Talk
-    let id: String
-    @State private var items: [(line: Line, depth: Int)] = []
-
-    var body: some View {
-        SheetFrame(title: "返信ツリー") {
-            List(items, id: \.line.id) { item in
-                LineButton(line: item.line, talk: talk)
-                    .padding(.leading, CGFloat(min(item.depth, 5)) * 22)
-                    .listRowSeparator(.hidden)
-            }
-        }
-        .onAppear(perform: load)
-    }
-
-    private func load() {
-        let lines = Store.shared.lines(in: talk.room) { _ in true }
-        let known = Dictionary(lines.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let children = Dictionary(grouping: lines.filter { $0.replyID != nil }) { $0.replyID ?? "" }
-        var root = id, seen: Set<String> = [id]
-        while let parent = known[root]?.replyID, known[parent] != nil, seen.insert(parent).inserted { root = parent }
-
-        var found: [(line: Line, depth: Int)] = [], visited: Set<String> = []
-        func visit(_ id: String, _ depth: Int) {
-            guard let line = known[id], visited.insert(id).inserted else { return }
-            found.append((line, depth))
-            for child in (children[id] ?? []).sorted(by: { $0.seq < $1.seq }) { visit(child.id, depth + 1) }
-        }
-        visit(root, 0)
-        items = found
-    }
-}
-
 /// ルームの中の検索
 struct SearchSheet: View {
     let talk: Talk
@@ -223,6 +188,26 @@ struct SearchSheet: View {
         .onChange(of: text) {
             let words = text.searchKey.split(whereSeparator: \.isWhitespace)
             found = words.isEmpty ? [] : Array(all.lazy.filter { item in words.allSatisfy { item.key.contains($0) } }.map(\.line).prefix(200))
+        }
+    }
+}
+
+/// トークの上に開くシート
+struct TalkSheet: View {
+    let talk: Talk
+    let sheet: Talk.Sheet
+
+    var body: some View {
+        switch sheet {
+        case .emoji(let line): EmojiSheet(selected: line.reactions[Store.shared.myID]) { if let emoji = $0 { talk.react(line, emoji) } }
+        case .tree(let id): TreeSheet(room: talk.room, id: id)
+        case .schedule(let line): ScheduleSheet(talk: talk, line: line)
+        case .pins: LineSheet(talk: talk, title: "ピン留め") { $0.isPinned }
+        case .laters: LineSheet(talk: talk, title: "あとで返信") { $0.laterBy == Store.shared.myID }
+        case .media: FilesSheet(talk: talk)
+        case .search: SearchSheet(talk: talk)
+        case .backdrop: BackdropSheet(room: talk.room)
+        case .place: PlaceSheet { talk.post(.location, data: $0) }
         }
     }
 }

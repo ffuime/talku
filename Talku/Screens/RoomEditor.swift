@@ -51,6 +51,7 @@ struct RoomEditor: View {
     private func save() {
         Task {
             if let room, room.isLocked, !isLocked, await !Guard.shared.pass("「\(room.name)」のロックを外します") { return }
+            if isLocked, room?.isLocked != true, await !Guard.shared.prepare() { return }
             withAnimation { Store.shared.save(room, name: cleanName, icon: icon, tint: tint, isLocked: isLocked) }
             dismiss()
         }

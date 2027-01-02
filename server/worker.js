@@ -742,8 +742,13 @@ export class Couple extends DurableObject {
   webSocketMessage(ws, message) {
     if (typeof message !== 'string' || message.length > 200) return
     try {
-      const { room } = JSON.parse(message)
+      const { room, typing } = JSON.parse(message)
       if (room === null || isText(room, 36)) ws.serializeAttachment({ room, at: Date.now() })
+      // 入力中かどうかは、残さずに相手へそのまま渡す
+      if (isText(typing, 36)) {
+        const [me] = this.ctx.getTags(ws), text = JSON.stringify({ typing, isOn: JSON.parse(message).isOn === true })
+        for (const other of this.ctx.getWebSockets(me === '1' ? '2' : '1')) try { other.send(text) } catch {}
+      }
     } catch {}
   }
 
