@@ -284,7 +284,8 @@ final class TalkuUITests: XCTestCase {
         menu(app.buttons["ハート"].firstMatch)
         XCTAssertTrue(app.buttons["カテゴリ"].waitForExistence(timeout: 5))
         shot("56-stickers-menu")
-        app.buttons.matching(NSPredicate(format: "label == 'お気に入り'")).allElementsBoundByIndex.last?.tap()
+        // 下の分け方にも同じ名前があるので、幅の広いメニューのほうを押す
+        app.buttons.matching(NSPredicate(format: "label == 'お気に入り'")).allElementsBoundByIndex.max { $0.frame.width < $1.frame.width }?.tap()
         XCTAssertTrue(app.buttons["カテゴリ"].waitForNonExistence(timeout: 5))
         app.buttons["お気に入り"].firstMatch.tap()
         XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
@@ -414,8 +415,10 @@ final class TalkuUITests: XCTestCase {
         app.navigationBars["リアクション"].buttons.firstMatch.tap()
         // アカウントを2回開いても、写真が出ている
         for _ in 0..<2 {
-            app.swipeDown(velocity: .fast)
-            app.buttons.matching(NSPredicate(format: "label CONTAINS '源'")).allElementsBoundByIndex.first(where: \.isHittable)?.tap()
+            // 上まで戻っているときに払うと、シートが閉じてしまう
+            let account = app.cells.containing(NSPredicate(format: "label CONTAINS '源'")).allElementsBoundByIndex
+            if !account.contains(where: \.isHittable) { app.swipeDown() }
+            app.cells.containing(NSPredicate(format: "label CONTAINS '源'")).allElementsBoundByIndex.last(where: \.isHittable)?.tap()
             XCTAssertTrue(app.navigationBars["アカウント"].waitForExistence(timeout: 5))
             XCTAssertTrue(app.buttons["写真を外す"].waitForExistence(timeout: 5))
             shot("b8-account")
