@@ -27,7 +27,7 @@ jobs:
         part: [c]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
-      TESTS: testLiked
+      TESTS: testLowMenu
       TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
     steps:
       - uses: actions/checkout@v7
@@ -71,7 +71,7 @@ jobs:
           xcodebuild test-without-building -project Talku.xcodeproj -scheme Talku \
             -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
             $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
-            | tee shots/full.log | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash|LIKED'
+            | tee shots/full.log | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash|LOW'
       - name: 記録
         if: always()
         run: |
