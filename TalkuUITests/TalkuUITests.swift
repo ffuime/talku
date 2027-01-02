@@ -292,8 +292,8 @@ final class TalkuUITests: XCTestCase {
         menu(app.buttons["ハート"].firstMatch)
         XCTAssertTrue(app.buttons["カテゴリ"].waitForExistence(timeout: 5))
         shot("56-stickers-menu")
-        // 下の分け方にも同じ名前があるので、幅の広いメニューのほうを押す
-        app.buttons.matching(NSPredicate(format: "label == 'お気に入り'")).allElementsBoundByIndex.max { $0.frame.width < $1.frame.width }?.tap()
+        // 下の分け方にも同じ名前があるので、「カテゴリ」のすぐ上を押す
+        app.buttons["カテゴリ"].coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: -0.5)).tap()
         XCTAssertTrue(app.buttons["カテゴリ"].waitForNonExistence(timeout: 5))
         app.buttons["お気に入り"].firstMatch.tap()
         XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
