@@ -49,7 +49,7 @@ jobs:
         part: [a, b]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
-      TESTS: ${{ matrix.part == 'a' && 'testRoom testTalk testMention testSettings testMore' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos testFonts' }}
+      TESTS: ${{ matrix.part == 'a' && 'testRoom testTalk testLowMenu testMention testSettings testMore' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos testFonts' }}
       TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +93,7 @@ jobs:
           xcodebuild test-without-building -project Talku.xcodeproj -scheme Talku \
             -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
             $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
-            | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash'
+            | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash|LOW'
       - name: 記録
         if: always()
         run: |

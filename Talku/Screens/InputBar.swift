@@ -98,7 +98,8 @@ struct InputBar: View {
         .buttonStyle(.plain)
         .foregroundStyle(Color.primary)
         .padding(.horizontal, showsImage ? 4 : 0)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        // スタンプの長押しのメニューは、出たことを知る方法がない
+        .springGlass(in: .capsule, isStill: talk.isStamping)
     }
 
     // MARK: 入力欄
@@ -113,7 +114,7 @@ struct InputBar: View {
         .clipShape(.rect(cornerRadius: Self.height / 2))
         .contentShape(.rect)
         .onTapGesture { isFocused = true }
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: Self.height / 2))
+        .springGlass(in: .rect(cornerRadius: Self.height / 2), isStill: talk.isStamping)
         .tint(Color.brand)
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { talk.field = $0 }
     }

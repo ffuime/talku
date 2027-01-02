@@ -52,7 +52,7 @@ struct StatusChips: View {
             .contentShape(.capsule)
         }
         .buttonStyle(.plain)
-        .glassEffect(isOn ? .regular.tint(Color.brandFill).interactive() : .regular.interactive(), in: .capsule)
+        .springGlass(isOn ? .regular.tint(Color.brandFill) : .regular, in: .capsule)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

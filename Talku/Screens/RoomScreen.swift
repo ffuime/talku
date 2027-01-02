@@ -251,7 +251,7 @@ private struct RoomTalk: View {
                 .contentShape(.circle)
         }
         .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .circle)
+        .springGlass(in: .circle, isStill: talk.isStamping)
         .accessibilityLabel("いちばん下へ")
         .frame(maxWidth: .infinity, alignment: .trailing)
         .padding(.trailing, 14)

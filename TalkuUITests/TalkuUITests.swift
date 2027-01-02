@@ -244,6 +244,38 @@ final class TalkuUITests: XCTestCase {
 
     private func menu(_ element: XCUIElement) { element.press(forDuration: 1.1) }
 
+    /// 吹き出しのメニューが入力欄に重なっても、選べる
+    func testLowMenu() {
+        launch()
+        XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
+        row("旅行の計画").tap()
+        let mine = text("2日目に行こう"), field = app.descendants(matching: .any)["message-text"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        // メニューが下に出て、入力欄に届く高さに置く
+        let height = app.frame.height
+        for _ in 0..<20 {
+            let y = mine.exists ? mine.frame.midY : -1
+            if y > height * 0.45, y < height * 0.53 { break }
+            let (from, to) = y < height * 0.45 ? (0.4, 0.46) : (0.46, 0.4)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: y < 0 ? 0.3 : from))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.06, dy: y < 0 ? 0.5 : to)), withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        menu(mine)
+        XCTAssertTrue(app.buttons["自分の画面から削除"].waitForExistence(timeout: 5))
+        shot("b20-low-menu")
+        // 入力欄に重なっている行を押す
+        let bar = field.frame
+        let rows = ["返信", "編集", "ピン留め", "コピー", "選択", "自分の画面から削除"].map { app.collectionViews.buttons[$0].firstMatch }.filter(\.exists)
+        for row in rows { print("LOW", row.label, row.frame, bar) }
+        let under = rows.min { abs($0.frame.midY - bar.midY) < abs($1.frame.midY - bar.midY) }!
+        XCTAssertLessThan(abs(under.frame.midY - bar.midY), 30)
+        let name = under.label
+        under.tap()
+        print("LOW tapped", name)
+        XCTAssertTrue(app.collectionViews.buttons["コピー"].waitForNonExistence(timeout: 5))
+        shot("b21-low-menu-chosen")
+    }
+
     /// 返信、編集、リアクション、スタンプ、送信予約、検索
     func testTalk() {
         // 1つ失敗しても、残りの画面を撮る

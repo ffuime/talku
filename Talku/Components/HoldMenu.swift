@@ -60,6 +60,27 @@ private struct HeldMark: UIViewRepresentable {
     func updateUIView(_ mark: Mark, context: Context) { mark.held = self }
 }
 
+/// 長押しのメニューが出ているか。
+/// 弾むガラスは、メニューに隠れていても指に反応し、メニューで選んだことを取り消してしまう。出ているあいだは弾まないようにする
+@MainActor @Observable
+final class OpenMenu {
+    static let shared = OpenMenu()
+    var isOn = false
+}
+
+extension View {
+    /// 押すと弾むガラス。isStill のあいだは弾まない
+    func springGlass(_ glass: Glass = .regular, in shape: some Shape, isStill: Bool = false) -> some View { modifier(SpringGlass(glass: glass, shape: shape, isStill: isStill)) }
+}
+
+private struct SpringGlass<S: Shape>: ViewModifier {
+    let glass: Glass
+    let shape: S
+    let isStill: Bool
+
+    func body(content: Content) -> some View { content.glassEffect(glass.interactive(!isStill && !OpenMenu.shared.isOn), in: shape) }
+}
+
 // MARK: iOSのメニュー
 
 /// 吹き出しの長押し。メニューも、浮き上がる動きも、iOSのものをそのまま使う。
@@ -203,6 +224,7 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         guard let item, let scroll else { return }
         let held = item.held
         item.isShown = true
+        OpenMenu.shared.isOn = true
         withoutAnimation { lifted = held.line.id }
         scroll.window?.endEditing(true)
         held.talk.hideStickers()
@@ -221,6 +243,7 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         guard let item, item.held.line.id as NSString == configuration.identifier as? NSString else { return }
         let end = { [self] in
             item.isShown = false
+            OpenMenu.shared.isOn = false
             item.bar?.remove()
             if self.item === item {
                 withoutAnimation { lifted = nil }
