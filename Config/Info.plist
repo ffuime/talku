@@ -39,6 +39,8 @@
 		<string>DotGothic16-Regular.ttf</string>
 		<string>Mushin.otf</string>
 		<string>komorebi-gothic-P.ttf</string>
+		<string>HigureGothic-Regular.ttf</string>
+		<string>HigureGothic-Bold.ttf</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>ロックしたトークルームを開くときに使います。</string>

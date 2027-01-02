@@ -119,7 +119,7 @@ final class TalkuUITests: XCTestCase {
 
     /// どのフォントでも、入力欄の文字が切れない
     func testFonts() {
-        for font in ["seed", "mushin", "komorebi"] {
+        for font in ["seed", "mushin", "komorebi", "higure"] {
             app = XCUIApplication()
             app.launchArguments = ["-look.font", font, "-demo"]
             app.launch()
