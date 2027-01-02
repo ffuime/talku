@@ -140,6 +140,9 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         }
     }
 
+    /// SwiftUIを絵にする仕組みは、最初の1回だけ用意に時間がかかる。長押しの途中で待たせないように、先に済ませる
+    static func warmUp() { _ = ImageRenderer(content: Text("あ")).uiImage }
+
     /// 吹き出しを絵にする
     private static func draw(_ held: HeldMark, _ size: CGSize, _ traits: UITraitCollection) -> UIImage? {
         let line = held.line
@@ -274,8 +277,9 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
 
         var bubble: CGRect
         if isLifted {
-            let layer = picture.layer.presentation() ?? picture.layer, base = window.layer.presentation() ?? window.layer
-            bubble = layer.convert(picture.bounds, to: base)
+            let shown = copy(of: picture, in: window) ?? picture.layer
+            let layer = shown.presentation() ?? shown, base = window.layer.presentation() ?? window.layer
+            bubble = layer.convert(layer.bounds, to: base)
             let top = space * bubble.height / max(1, picture.bounds.height)
             bubble.origin.y += top
             bubble.size.height -= top
@@ -292,6 +296,31 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
                 view.transform = .identity
             }
         }
+    }
+
+    /// iOS 27では、渡した絵は画面の左上に置かれたままで、その写しが浮いて見えている。見えているほうを探す
+    private func copy(of picture: UIView, in window: UIWindow) -> CALayer? {
+        guard picture.superview === window else { return nil }
+        func holds(_ layer: CALayer) -> Bool {
+            guard String(describing: type(of: layer)).contains("Portal"), layer.responds(to: NSSelectorFromString("sourceLayer")),
+                  let source = layer.value(forKey: "sourceLayer") as? CALayer else { return false }
+            return source === picture.layer
+        }
+        func find(_ layer: CALayer) -> CALayer? {
+            if holds(layer) { return layer }
+            for child in layer.sublayers ?? [] { if let found = find(child) { return found } }
+            return nil
+        }
+        // 写しが見つからなければ、同じ形の入れ物を探す
+        func platter(_ view: UIView) -> UIView? {
+            if String(describing: type(of: view)).contains("ContentPlatter"), view.bounds.height > 0 { return view }
+            for child in view.subviews { if let found = platter(child) { return found } }
+            return nil
+        }
+        let others = window.subviews.filter { $0 !== picture && $0 !== host.view && scroll?.isDescendant(of: $0) != true }
+        for view in others { if let found = find(view.layer) { return found } }
+        for view in others { if let found = platter(view) { return found.layer } }
+        return nil
     }
 
     func fade() {
