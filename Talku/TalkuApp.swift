@@ -66,6 +66,8 @@ struct RootView: View {
                     Tab("検索", image: "q-search", value: Place.search, role: .search) { stack(.search) { SearchScreen() } }
                 }
                 .tabViewSearchActivation(.searchTabSelection)
+                // 選んでいるタブだけテーマの色。中のツールバーは、stack で黒に戻す
+                .tint(Color.brand)
                 .accessibilityHidden(note.isOpen)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
             } else {
@@ -110,6 +112,7 @@ struct RootView: View {
         NavigationStack(path: Binding { paths[place] ?? [] } set: { paths[place] = $0 }) {
             content().navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
         }
+        .tint(Color.primary)
     }
 
     /// いま見えているタブの、重なり

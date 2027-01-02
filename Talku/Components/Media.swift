@@ -92,7 +92,7 @@ struct VoiceView: View {
             HStack(spacing: 10) {
                 QIcon(name: isCurrent && voice.isPlaying ? "pause" : "play", style: .fill, size: 24)
                 Capsule()
-                    .fill(isOnColor ? Color.bubbleText.opacity(0.2) : Color.primary.opacity(0.18))
+                    .fill(isOnColor ? Color.bubbleText.opacity(0.35) : Color.primary.opacity(0.18))
                     .frame(width: 110, height: 4)
                     .overlay(alignment: .leading) {
                         Capsule().fill(isOnColor ? Color.bubbleText : Color.brand).frame(width: 110 * (isCurrent ? voice.progress : 0), height: 4)

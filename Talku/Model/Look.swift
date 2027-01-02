@@ -8,27 +8,25 @@ struct Theme: Identifiable {
     let brand: UInt32
     /// 白い文字を載せる面の色
     let fill: UInt32
-    /// 自分の吹き出しと、その文字
-    let bubble: UInt32, ink: UInt32
     let page: UInt32
     /// 設定などで、まとまりの後ろに敷く色
     let group: UInt32
 
     static let light = [
-        Theme(id: "mori", name: "フォレスト", brand: 0x3F8469, fill: 0x5A9F84, bubble: 0xCBE6DA, ink: 0x1E3D31, page: 0xFFFFFF, group: 0xF3F7F5),
-        Theme(id: "sakura", name: "さくら", brand: 0xB85878, fill: 0xD07894, bubble: 0xF8D7E1, ink: 0x4D2431, page: 0xFFFAFB, group: 0xFCF0F4),
-        Theme(id: "sora", name: "スカイ", brand: 0x437FB3, fill: 0x6497C5, bubble: 0xD0E5F6, ink: 0x1E3850, page: 0xF9FCFF, group: 0xEDF5FB),
-        Theme(id: "mikan", name: "オレンジ", brand: 0xA96A30, fill: 0xC58548, bubble: 0xF9E1C6, ink: 0x4A2F16, page: 0xFFFCF7, group: 0xFBF4E9),
-        Theme(id: "fuji", name: "バイオレット", brand: 0x7F69B0, fill: 0x9B87C8, bubble: 0xE2D9F5, ink: 0x352A4F, page: 0xFCFBFF, group: 0xF4F0FB),
-        Theme(id: "kumo", name: "モノ", brand: 0x55555C, fill: 0x808088, bubble: 0xCBCBD3, ink: 0x2A2A2E, page: 0xFBFBFB, group: 0xF3F3F5),
+        Theme(id: "mori", name: "フォレスト", brand: 0x3A8267, fill: 0x468C72, page: 0xFFFFFF, group: 0xF3F7F5),
+        Theme(id: "sakura", name: "さくら", brand: 0xBA5476, fill: 0xC56585, page: 0xFFFAFB, group: 0xFCF0F4),
+        Theme(id: "sora", name: "スカイ", brand: 0x3B7BB5, fill: 0x4A89C0, page: 0xF9FCFF, group: 0xEDF5FB),
+        Theme(id: "mikan", name: "オレンジ", brand: 0xAA6222, fill: 0xB8722F, page: 0xFFFCF7, group: 0xFBF4E9),
+        Theme(id: "fuji", name: "バイオレット", brand: 0x7B61B2, fill: 0x8A70BD, page: 0xFCFBFF, group: 0xF4F0FB),
+        Theme(id: "kumo", name: "モノ", brand: 0x46464C, fill: 0x5A5A61, page: 0xFBFBFB, group: 0xF3F3F5),
     ]
     static let dark = [
-        Theme(id: "yoru", name: "竹林", brand: 0x8CCBB1, fill: 0x4B8770, bubble: 0x2C4F42, ink: 0xDDF0E8, page: 0x101614, group: 0x0C110F),
-        Theme(id: "yozakura", name: "夜桜", brand: 0xEFAAC0, fill: 0xA8657E, bubble: 0x5C3646, ink: 0xFBE3EA, page: 0x191216, group: 0x140D10),
-        Theme(id: "umi", name: "深海", brand: 0x9CC6EA, fill: 0x527FA6, bubble: 0x2D4760, ink: 0xDEECF8, page: 0x0F161E, group: 0x0B1117),
-        Theme(id: "takibi", name: "焚き火", brand: 0xEDBB8D, fill: 0xA06F44, bubble: 0x5A4029, ink: 0xFAE8D6, page: 0x18130E, group: 0x120E0A),
-        Theme(id: "budou", name: "藤の花", brand: 0xC7B6EF, fill: 0x7F6CAD, bubble: 0x473C66, ink: 0xEAE3FA, page: 0x14111B, group: 0x0F0D15),
-        Theme(id: "sumi", name: "墨", brand: 0xCFCFD5, fill: 0x6C6C74, bubble: 0x494951, ink: 0xEDEDF0, page: 0x000000, group: 0x000000),
+        Theme(id: "yoru", name: "竹林", brand: 0x8CCBB1, fill: 0x3A7F66, page: 0x101614, group: 0x0C110F),
+        Theme(id: "yozakura", name: "夜桜", brand: 0xEFAAC0, fill: 0xA55673, page: 0x191216, group: 0x140D10),
+        Theme(id: "umi", name: "深海", brand: 0x9CC6EA, fill: 0x417AAB, page: 0x0F161E, group: 0x0B1117),
+        Theme(id: "takibi", name: "焚き火", brand: 0xEDBB8D, fill: 0xA5632F, page: 0x18130E, group: 0x120E0A),
+        Theme(id: "budou", name: "藤の花", brand: 0xC7B6EF, fill: 0x7A62AF, page: 0x14111B, group: 0x0F0D15),
+        Theme(id: "sumi", name: "墨", brand: 0xCFCFD5, fill: 0x5C5C64, page: 0x000000, group: 0x000000),
     ]
 }
 
@@ -126,8 +124,6 @@ final class Look {
     static var brand: Color { Look.shared.color(\.brand) }
     /// 白い文字を載せる面に使う色
     static var brandFill: Color { Look.shared.color(\.fill) }
-    /// テーマの、自分の吹き出し
-    static var themeBubble: Color { Look.shared.color(\.bubble) }
     static var page: Color { Look.shared.color(\.page) }
     static var group: Color { Look.shared.color(\.group) }
 }

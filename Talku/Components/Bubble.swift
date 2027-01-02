@@ -114,7 +114,7 @@ struct Reactions: View {
                     Text(line.reactions[member] ?? "")
                         .font(.system(size: 20))
                         .frame(width: Self.size, height: Self.size)
-                        .background { shape.fill((isMe ? Color.bubble : Color.partnerBubble).faded) }
+                        .background { shape.fill(isMe ? Color.bubble : Color.partnerBubble) }
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -213,7 +213,7 @@ struct MessageRow: View {
 
     private var replyMark: some View {
         let amount = min(1, -pull / Self.replyPull)
-        return QIcon(name: "reply", style: .fill, size: 27)
+        return QIcon(name: "reply", style: isReady ? .fill : .outline, size: 27)
             .foregroundStyle(isReady ? Color.brand : Color.secondary)
             .frame(width: 34, height: 34)
             .animation(.snappy(duration: 0.15), value: isReady)

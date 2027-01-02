@@ -43,7 +43,7 @@ private struct ThemePreview: View {
         VStack(spacing: 7) {
             Capsule().fill(gray).frame(width: 46, height: 17).frame(maxWidth: .infinity, alignment: .leading)
             Capsule().fill(gray).frame(width: 30, height: 17).frame(maxWidth: .infinity, alignment: .leading)
-            Capsule().fill(color(theme.bubble)).frame(width: 52, height: 17).frame(maxWidth: .infinity, alignment: .trailing)
+            Capsule().fill(color(theme.fill)).frame(width: 52, height: 17).frame(maxWidth: .infinity, alignment: .trailing)
             Spacer(minLength: 0)
             HStack(spacing: 5) {
                 Capsule().fill(gray).frame(height: 15)
