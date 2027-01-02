@@ -3,6 +3,7 @@ iOSは英字の隣で半角用の字（hwid）に替えるので、その字が�
   python tools/font-quotes.py フォント      (CFF形式のフォントを、その場で直す)
 """
 import sys
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 
 path = sys.argv[1]
@@ -39,4 +40,17 @@ for mark in "“”‘’":
     target.program = [em // 2 - target.private.nominalWidthX, *source.program[start:]]
     font["hmtx"][other] = font["hmtx"][name]
     print(mark, name, "->", other)
+# ほかの字も、空の字には替わらないようにする
+glyphs, removed = font.getGlyphSet(), 0
+def is_empty(name):
+    pen = BoundsPen(glyphs)
+    glyphs[name].draw(pen)
+    return pen.bounds is None
+for lookup in font["GSUB"].table.LookupList.Lookup if "GSUB" in font else []:
+    for table in lookup.SubTable:
+        for a, b in list(getattr(table, "mapping", {}).items()):
+            if is_empty(b) and not is_empty(a):
+                del table.mapping[a]
+                removed += 1
+print("removed", removed)
 font.save(path)
