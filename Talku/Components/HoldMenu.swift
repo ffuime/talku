@@ -128,9 +128,13 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard let scroll, let mark = mark(at: location), let held = mark.held, held.talk.selection == nil else { return nil }
+        let began = CACurrentMediaTime()
+        let hit = mark(at: location)
+        NSLog("HOLD ask at \(location) hit \(hit != nil) marks \(marks.allObjects.count) live \(marks.allObjects.filter { $0.window != nil }.count) held \(hit?.held != nil) selecting \(hit?.held?.talk.selection != nil)")
+        guard let scroll, let mark = hit, let held = mark.held, held.talk.selection == nil else { return nil }
         let frame = mark.convert(mark.bounds, to: scroll)
         let item = Item(held: held, frame: frame, image: Self.draw(held, frame.size, scroll.traitCollection))
+        NSLog("HOLD drew \(CACurrentMediaTime() - began)")
         self.item = item
         return UIContextMenuConfiguration(identifier: held.line.id as NSString, previewProvider: nil) { _ in
             MenuItems(line: held.line, row: held.row, talk: held.talk).menu { run in
@@ -189,6 +193,7 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         guard let item, let scroll else { return }
         let held = item.held
         item.isShown = true
+        NSLog("HOLD shown")
         withoutAnimation { lifted = held.line.id }
         scroll.window?.endEditing(true)
         held.talk.hideStickers()

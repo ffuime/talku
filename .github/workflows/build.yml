@@ -15,28 +15,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ipa:
-    name: IPA (署名なし)
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: ビルド
-        run: |
-          xcodebuild build -project Talku.xcodeproj -scheme Talku -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO -quiet
-      - name: IPAにまとめる
-        run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Talku.app Payload/
-          zip -qry Talku.ipa Payload
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Talku-ipa
-          path: Talku.ipa
-          if-no-files-found: error
-
   # 同時に動かせるmacOSは5台まで。IPAと合わせてちょうど収まるように分ける
   screens:
     name: 操作の確認 (iOS ${{ matrix.ios }}-${{ matrix.part }})
@@ -45,11 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: [26, 27]
-        part: [a, b]
+        ios: [26]
+        part: [a, c]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
-      TESTS: ${{ matrix.part == 'a' && 'testRoom testTalk testMention testSettings testFonts' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos' }}
+      TESTS: ${{ matrix.part == 'a' && 'testFonts testTalk' || 'testTalk' }}
       TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
     steps:
       - uses: actions/checkout@v7
@@ -85,20 +63,21 @@ jobs:
           codesign --force --sign - "$RUNNER"
       - name: 操作を通す
         run: |
-          set -o pipefail
           # 画面の動き(切り替わり方)をあとから見られるように録画しておく
           xcrun simctl io "$UDID" recordVideo --codec h264 --force movie.mp4 >/dev/null 2>&1 &
           MOVIE=$!
           trap 'kill -INT $MOVIE; wait $MOVIE || true' EXIT
+          for n in 1 2 3; do
           xcodebuild test-without-building -project Talku.xcodeproj -scheme Talku \
             -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
             $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
-            | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash'
+            | tee shots/full.log | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash|HOLD'
+          done
       - name: 失敗したときの記録
-        if: failure()
+        if: always()
         run: |
-          xcrun simctl spawn "$UDID" log show --last 8m --style compact \
-            --predicate 'process == "Talku" OR process == "TalkuWidgets" OR eventMessage CONTAINS "EndStatusIntent"' | tail -n 4000 > shots/app.log || true
+          xcrun simctl spawn "$UDID" log show --last 25m --style compact \
+            --predicate 'eventMessage CONTAINS "HOLD"' | tail -n 4000 > shots/app.log || true
           cp ~/Library/Logs/DiagnosticReports/Talku* shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: always()

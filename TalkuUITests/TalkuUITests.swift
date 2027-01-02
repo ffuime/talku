@@ -232,7 +232,11 @@ final class TalkuUITests: XCTestCase {
         shot("a8-room")
     }
 
-    private func menu(_ element: XCUIElement) { element.press(forDuration: 1.1) }
+    private func menu(_ element: XCUIElement) {
+        NSLog("HOLD press from \(element.frame) type \(element.elementType.rawValue)")
+        element.press(forDuration: 1.1)
+        NSLog("HOLD press end")
+    }
 
     /// 返信、編集、リアクション、スタンプ、送信予約、検索
     func testTalk() {
