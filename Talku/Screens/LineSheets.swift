@@ -10,8 +10,8 @@ private struct LineButton: View {
 
     var body: some View {
         Button {
+            if let talk { talk.jump = line.id } else { Rooms.plan(line) }
             dismiss()
-            if let talk { talk.jump = line.id } else { Rooms.go(line.roomID, to: line.id) }
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Face(person: Store.shared.people[line.authorID], size: 36)

@@ -552,6 +552,8 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         shot("c2-found")
+        // シートから移ったときに、ルーム名が二重に出たことがある
+        let titles = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label == '旅行の計画'")), found = titles.count
         XCTAssertTrue(card.isHittable)
         app.navigationBars.buttons.firstMatch.tap()
 
@@ -567,6 +569,7 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         Thread.sleep(forTimeInterval: 1.5)
         shot("c5-album-talk")
+        XCTAssertEqual(found, titles.count)
         app.navigationBars.buttons.firstMatch.tap()
 
         XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 5))

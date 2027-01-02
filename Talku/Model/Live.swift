@@ -24,13 +24,20 @@ import LocalAuthentication
     static var open: (String) -> Void = { _ in }
 
     /// 移った先で、飛ぶメッセージ
-    private static var target: (room: String, line: String)?
+    private static var planned: (room: String, line: String)?, target: (room: String, line: String)?
 
     static func url(_ id: String) -> URL? { URL(string: "talku://room/\(id)") }
 
-    static func go(_ id: String, to line: String? = nil) {
-        target = line.map { (id, $0) }
-        open(id)
+    static func go(_ id: String) { open(id) }
+
+    /// シートの中から、ルームのメッセージへ。シートが閉じ終わってから移る
+    static func plan(_ line: Line) { planned = (line.roomID, line.id) }
+
+    static func depart() {
+        guard let next = planned else { return }
+        planned = nil
+        target = next
+        open(next.room)
     }
 
     /// 開いたルームが、飛ぶ先を受け取る。一度だけ

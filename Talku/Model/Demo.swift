@@ -119,7 +119,7 @@ import SwiftUI
             add("1", 100, .image, "", MessageData(key: "demo-album-\(index)", width: width, height: height, group: "demo-album"))
         }
         add("2", 90, .image, "", MessageData(key: "demo-photo", width: 480, height: 480))
-        Files.demo(face("mt-fuji", UIColor(hex: 0xCFE3F1), UIColor(hex: 0x2E5A7E)), "demo-link")
+        Files.demo(face("turtle", UIColor(hex: 0xCFE3F1), UIColor(hex: 0x2E5A7E)), "demo-link")
         Links.shared.demo("https://ffui.me/", Links.Card(title: "富士山のふもとを歩く、1泊2日の旅", picture: "demo-link"))
         let question = add("2", 89, .text, "ここ行きたい！ https://ffui.me/")
         question.isPinned = true

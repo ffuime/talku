@@ -1,3 +1,4 @@
+// 1分に10回までの制限があるので、/couples と /join は合わせて10回までにする。
 // 動いているサーバーに対して、ひと通り確かめる。Barkの代わりも、ここで動かす
 //   npx wrangler dev --var BARK:http://127.0.0.1:8799 --var OLD_AGE:0 のあと node test.mjs
 import assert from 'node:assert/strict'
@@ -317,7 +318,6 @@ assert.ok((await sync(b2.token, 0)).messages.length > 0)
 const c = (await call('POST', '/couples', { body: { me: person('c') } })).data
 assert.equal((await call('DELETE', '/couple', { token: c.token })).status, 200)
 assert.equal((await call('POST', '/sync', { token: c.token, body: { since: 0 } })).status, 401)
-assert.equal((await call('POST', '/join', { body: { invite: c.invite, me: person('d') } })).status, 404)
 
 // 紐付けを解除しても、相手にはトークが残る。招待してもらえば戻れる
 const full = async token => {

@@ -50,8 +50,8 @@ struct AlbumSheet: View {
         .fullScreenCover(item: $photo) { line in
             PhotoViewer(photos: (months ?? []).flatMap(\.lines).reversed(), start: line, spots: spots, next: ("トークで見る", "message-dots")) { _ in
             } closed: { photo = nil } picked: { line in
+                Rooms.plan(line)
                 dismiss()
-                Rooms.go(line.roomID, to: line.id)
             }
             .presentationBackground(.clear)
         }
@@ -96,5 +96,5 @@ struct Shielded: ViewModifier {
 
 extension Date {
     /// 2027年1月、のような月
-    var monthLabel: String { formatted(.dateTime.year().month(.defaultDigits).locale(Locale(identifier: "ja_JP"))) }
+    var monthLabel: String { formatted(.dateTime.year().month(.wide).locale(Locale(identifier: "ja_JP"))) }
 }
