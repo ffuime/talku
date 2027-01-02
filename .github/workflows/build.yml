@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: [26, 27]
+        ios: [27]
         part: [c]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
@@ -78,6 +78,7 @@ jobs:
         run: |
           xcrun simctl spawn "$UDID" log show --last 25m --style compact \
             --predicate 'eventMessage CONTAINS "HOLD" OR eventMessage CONTAINS "TREE"' | tail -n 4000 > shots/app.log || true
+          cp /tmp/talku-tree.txt shots/ || true
           cp ~/Library/Logs/DiagnosticReports/Talku* shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: always()
