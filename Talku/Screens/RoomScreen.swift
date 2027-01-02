@@ -149,6 +149,9 @@ private struct RoomTalk: View {
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
+            Button { Rooms.close(room.id) } label: { Label("戻る", systemImage: "chevron.backward") }
+        }
+        ToolbarItem(placement: .topBarLeading) {
             HStack(spacing: 6) {
                 Text(room.name).font(.ui(.headline)).lineLimit(1)
                 if room.isLocked { QIcon(name: "lock-4", style: .fill, size: 15).foregroundStyle(.tertiary) }

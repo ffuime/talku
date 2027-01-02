@@ -182,7 +182,7 @@ private struct RoomDestination: View {
 
     var body: some View {
         if let room = rooms.first {
-            RoomScreen(room: room)
+            NavigationStack { RoomScreen(room: room) }
         } else {
             Color.clear.onAppear { Rooms.close(id) }
         }

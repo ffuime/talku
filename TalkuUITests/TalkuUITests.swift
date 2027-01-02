@@ -557,6 +557,18 @@ final class TalkuUITests: XCTestCase {
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.4))
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
+        // 途中でやめると、ルームに残る。真ん中から払っても戻れる
+        row("ちょいメモ").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1)
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        Thread.sleep(forTimeInterval: 1)
+        XCTAssertTrue(field.isHittable)
+        shot("c0-stay")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.35))
+            .press(forDuration: 0.03, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.35)), withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
 
         app.buttons["検索"].firstMatch.tap()
         let search = app.searchFields.firstMatch

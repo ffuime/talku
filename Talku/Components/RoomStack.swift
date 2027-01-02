@@ -2,7 +2,8 @@ import SwiftData
 import SwiftUI
 
 /// タブの画面の上に、ルームを重ねる。タブバーは下の画面に残る。
-/// SwiftUI の NavigationStack を外側に置くと、タブの中の NavigationStack とまとめられて落ちるので、外側だけ UIKit で作る
+/// SwiftUI の NavigationStack を外側に置くと、タブの中の NavigationStack とまとめられて落ちるので、外側だけ UIKit で作る。
+/// 上のバーは画面ごとに自分で持つ。共有すると、動いているあいだルーム名が出ず、戻るボタンの場所もずれる
 struct RoomStack: UIViewControllerRepresentable {
     @Binding var path: [String]
     let root: AnyView
@@ -19,9 +20,10 @@ struct RoomStack: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: UIHostingController(rootView: Self.pass(root, context.environment)))
         navigation.isNavigationBarHidden = true
-        navigation.navigationBar.tintColor = .label
         navigation.delegate = context.coordinator
         context.coordinator.navigation = navigation
+        navigation.loadViewIfNeeded()
+        context.coordinator.allowPop([navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer])
         return navigation
     }
 
@@ -53,9 +55,9 @@ struct RoomStack: UIViewControllerRepresentable {
         init(id: String, view: AnyView) {
             self.id = id
             super.init(rootView: view)
-            // ルーム名を、戻るボタンの隣に並べる
-            navigationItem.leftItemsSupplementBackButton = true
         }
+
+        override func accessibilityPerformEscape() -> Bool { navigationController?.popViewController(animated: true) != nil }
 
         @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
     }
@@ -68,8 +70,13 @@ struct RoomStack: UIViewControllerRepresentable {
         var wanted: [String] = []
         /// いま重なっているルーム
         private var shown: [String] = []
+        private var gates: [PopGate] = []
 
         init(_ stack: RoomStack) { self.stack = stack }
+
+        func allowPop(_ gestures: [UIGestureRecognizer?]) {
+            gates = gestures.compactMap { $0 }.map { PopGate($0, navigation) }
+        }
 
         /// path に合わせて重ね直す。動いている途中なら、終わってから
         func sync() {
@@ -87,15 +94,6 @@ struct RoomStack: UIViewControllerRepresentable {
             navigation.setViewControllers([navigation.viewControllers[0]] + (hosts as [UIViewController]), animated: isSeen)
         }
 
-        func navigationController(_ navigation: UINavigationController, willShow next: UIViewController, animated: Bool) {
-            navigation.setNavigationBarHidden(!(next is RoomHost), animated: animated)
-            // 指で戻しかけてやめたら、元に戻す
-            navigation.transitionCoordinator?.animate(alongsideTransition: nil) { [weak navigation] context in
-                guard context.isCancelled, let navigation else { return }
-                navigation.setNavigationBarHidden(!(navigation.topViewController is RoomHost), animated: false)
-            }
-        }
-
         func navigationController(_ navigation: UINavigationController, didShow next: UIViewController, animated: Bool) {
             let now = navigation.viewControllers.compactMap { ($0 as? RoomHost)?.id }
             // 「戻る」や指で戻した分を伝える。そのあいだに行き先が変わっていたら、そちらに合わせる
@@ -109,5 +107,40 @@ struct RoomStack: UIViewControllerRepresentable {
             }
             sync()
         }
+    }
+}
+
+/// 上のバーを隠していると、指で戻せなくなる。始めてよいかだけを自分で決め、あとは元のまま任せる
+private final class PopGate: NSObject, UIGestureRecognizerDelegate {
+    private weak var original: (any UIGestureRecognizerDelegate)?
+    private weak var navigation: UINavigationController?
+
+    init(_ gesture: UIGestureRecognizer, _ navigation: UINavigationController?) {
+        original = gesture.delegate
+        self.navigation = navigation
+        super.init()
+        gesture.delegate = self
+    }
+
+    override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || original?.responds(to: selector) == true }
+
+    override func forwardingTarget(for selector: Selector!) -> Any? {
+        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
+    }
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let navigation, navigation.viewControllers.count > 1, navigation.transitionCoordinator == nil else { return false }
+        if gesture is UIScreenEdgePanGestureRecognizer { return true }
+        guard let pan = gesture as? UIPanGestureRecognizer else { return true }
+        let speed = pan.velocity(in: navigation.view)
+        guard speed.x > abs(speed.y) else { return false }
+        // 横に動かせるものの上では、左端まで戻っているときだけ
+        var view = navigation.view.hitTest(pan.location(in: navigation.view), with: nil)
+        while let current = view {
+            if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1,
+               scroll.contentOffset.x > 1 - scroll.adjustedContentInset.left { return false }
+            view = current.superview
+        }
+        return true
     }
 }
