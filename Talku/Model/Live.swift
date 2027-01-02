@@ -22,6 +22,8 @@ import LocalAuthentication
 /// ほかのルームへ移る
 @MainActor enum Rooms {
     static var open: (String) -> Void = { _ in }
+    /// 開いているルームを閉じて、下の画面に戻る
+    static var close: (String) -> Void = { _ in }
 
     /// 移った先で、飛ぶメッセージ
     private static var planned: (room: String, line: String)?, target: (room: String, line: String)?

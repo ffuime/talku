@@ -56,27 +56,24 @@ struct RootView: View {
     var body: some View {
         Group {
             if store.isOn {
-                NavigationStack(path: $path) {
-                    Island {
-                        TabView(selection: $place) {
-                            Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
-                                page {
-                                    HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
-                                        .ignoresSafeArea(.keyboard)
-                                }
+                RoomStack(path: $path) {
+                    TabView(selection: $place) {
+                        Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
+                            page {
+                                HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
+                                    .ignoresSafeArea(.keyboard)
                             }
-                            Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { page { AlbumScreen() } }
-                            Tab("検索", image: "q-search", value: Place.search, role: .search) { page { SearchScreen() } }
                         }
-                        .tabViewSearchActivation(.searchTabSelection)
-                        // 選んでいるタブだけテーマの色。中のツールバーは、page で黒に戻す
-                        .tint(Color.brand)
+                        Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { page { AlbumScreen() } }
+                        Tab("検索", image: "q-search", value: Place.search, role: .search) { page { SearchScreen() } }
                     }
-                    .ignoresSafeArea()
-                    // ツールバーは、タブごとの画面が自分で持つ
-                    .toolbarVisibility(.hidden, for: .navigationBar)
-                    .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
+                    .tabViewSearchActivation(.searchTabSelection)
+                    // 選んでいるタブだけテーマの色。中のツールバーは、page で黒に戻す
+                    .tint(Color.brand)
+                } room: {
+                    RoomDestination(id: $0).tint(Color.primary)
                 }
+                .ignoresSafeArea()
                 .accessibilityHidden(note.isOpen)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
             } else {
@@ -108,7 +105,10 @@ struct RootView: View {
             default: Gate.shared.cover()
             }
         }
-        .onAppear { Rooms.open = { id in if let room = store.room(id) { Task { await move(to: room) } } } }
+        .onAppear {
+            Rooms.open = { id in if let room = store.room(id) { Task { await move(to: room) } } }
+            Rooms.close = { id in if let index = path.firstIndex(of: id) { path.removeSubrange(index...) } }
+        }
         .onChange(of: store.isOn) { if !store.isOn { goHome() } }
         .task {
             // 最初の画面が落ち着いてから
@@ -172,16 +172,19 @@ struct RootView: View {
 
 /// IDからルームを探して出す。相手が消したら一覧に戻る
 private struct RoomDestination: View {
-    @Environment(\.dismiss) private var dismiss
+    private let id: String
     @Query private var rooms: [Room]
 
-    init(id: String) { _rooms = Query(filter: #Predicate<Room> { $0.id == id }) }
+    init(id: String) {
+        self.id = id
+        _rooms = Query(filter: #Predicate<Room> { $0.id == id })
+    }
 
     var body: some View {
         if let room = rooms.first {
             RoomScreen(room: room)
         } else {
-            Color.clear.onAppear { dismiss() }
+            Color.clear.onAppear { Rooms.close(id) }
         }
     }
 }

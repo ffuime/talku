@@ -24,7 +24,6 @@ private struct RoomTalk: View {
 
     private let store = Store.shared
     @Environment(\.scenePhase) private var phase
-    @Environment(\.dismiss) private var dismiss
     /// 新しい順
     @Query private var latest: [Message]
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
@@ -73,7 +72,7 @@ private struct RoomTalk: View {
         .sheet(isPresented: $isEditing) { RoomEditor(room: room) }
         .alert("「\(room.name)」を削除しますか？", isPresented: $isDeleting) {
             Button("削除", role: .destructive) {
-                dismiss()
+                Rooms.close(room.id)
                 store.delete([room])
             }
             Button("キャンセル", role: .cancel) {}
