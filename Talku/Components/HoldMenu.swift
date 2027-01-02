@@ -288,6 +288,17 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
                 if name.contains("Hosting") || name.contains("Scroll") { return }
                 v.subviews.forEach { walk($0, depth + 1) }
             }
+            func dig(_ l: CALayer, _ path: String) {
+                let name = String(describing: type(of: l))
+                if name.contains("Portal") {
+                    let source = l.responds(to: NSSelectorFromString("sourceLayer")) ? l.value(forKey: "sourceLayer") as? CALayer : nil
+                    var holds = false, p: CALayer? = picture.layer
+                    while let q = p { if q === source { holds = true }; p = q.superlayer }
+                    note("TREE portal \(path)/\(name) \(l.convert(l.bounds, to: nil)) source \(source.map { "\(type(of: $0)) \($0.bounds) \(String(describing: $0.delegate.map { type(of: $0) }))" } ?? "-") holds \(holds) hidden \(l.isHidden) opacity \(l.opacity)")
+                }
+                l.sublayers?.forEach { dig($0, path + "/" + String(describing: $0.delegate.map { "\(type(of: $0))" } ?? name)) }
+            }
+            for w in (window.windowScene?.windows ?? []) { dig(w.layer, "") }
             for w in (window.windowScene?.windows ?? []) { note("TREE window \(type(of: w)) level \(w.windowLevel.rawValue) own \(w === window)"); w.subviews.forEach { walk($0, 1) } }
         }
         if view.superview !== window || window.subviews.last !== view { window.addSubview(view) }
