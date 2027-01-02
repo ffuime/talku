@@ -40,6 +40,11 @@ final class Guard {
     func open(_ room: Room) async -> Bool {
         if isOpen(room) { return true }
         guard await pass("「\(room.name)」を開きます") else { return false }
+        // 相手が掛けたロックなど、まだパスワードがなければ、1度だけ決めるかを訊く
+        if !alwaysPasses, !Passcode.shared.isSet, !UserDefaults.standard.bool(forKey: "passcode.offered") {
+            UserDefaults.standard.set(true, forKey: "passcode.offered")
+            _ = await Passcode.shared.create()
+        }
         opened.insert(room.id)
         return true
     }
