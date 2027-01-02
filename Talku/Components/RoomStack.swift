@@ -29,6 +29,8 @@ struct RoomStack: UIViewControllerRepresentable {
         let keeper = context.coordinator, outer = context.environment
         keeper.stack = self
         keeper.outer = outer
+        // ここで読んでおかないと、path が変わっても呼ばれない
+        keeper.wanted = path
         (navigation.viewControllers.first as? UIHostingController<AnyView>)?.rootView = Self.pass(root, outer)
         for case let host as RoomHost in navigation.viewControllers { host.rootView = Self.pass(room(host.id), outer) }
         // 画面を作り直している途中では動かさない
@@ -62,6 +64,8 @@ struct RoomStack: UIViewControllerRepresentable {
         var stack: RoomStack
         var outer = EnvironmentValues()
         weak var navigation: UINavigationController?
+        /// 重ねたいルーム
+        var wanted: [String] = []
         /// いま重なっているルーム
         private var shown: [String] = []
 
@@ -69,16 +73,16 @@ struct RoomStack: UIViewControllerRepresentable {
 
         /// path に合わせて重ね直す。動いている途中なら、終わってから
         func sync() {
-            guard let navigation, stack.path != shown else { return }
+            guard let navigation, wanted != shown else { return }
             if let moving = navigation.transitionCoordinator {
                 moving.animate(alongsideTransition: nil) { _ in DispatchQueue.main.async { self.sync() } }
                 return
             }
-            let old = navigation.viewControllers.compactMap { $0 as? RoomHost }, path = stack.path
-            let hosts = path.enumerated().map { index, id in
+            let old = navigation.viewControllers.compactMap { $0 as? RoomHost }
+            let hosts = wanted.enumerated().map { index, id in
                 index < old.count && old[index].id == id ? old[index] : RoomHost(id: id, view: RoomStack.pass(stack.room(id), outer))
             }
-            shown = path
+            shown = wanted
             let isSeen = navigation.view.window != nil && UIApplication.shared.applicationState != .background
             navigation.setViewControllers([navigation.viewControllers[0]] + (hosts as [UIViewController]), animated: isSeen)
         }
@@ -96,9 +100,12 @@ struct RoomStack: UIViewControllerRepresentable {
             let now = navigation.viewControllers.compactMap { ($0 as? RoomHost)?.id }
             // 「戻る」や指で戻した分を伝える。そのあいだに行き先が変わっていたら、そちらに合わせる
             if now != shown {
-                let isSame = stack.path == shown
+                let isSame = wanted == shown
                 shown = now
-                if isSame { stack.path = now }
+                if isSame {
+                    wanted = now
+                    stack.path = now
+                }
             }
             sync()
         }
