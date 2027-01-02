@@ -32,15 +32,13 @@
 	<string>届いた写真を保存するときに使います。</string>
 	<key>UIAppFonts</key>
 	<array>
-		<string>YuseiMagic-Regular.ttf</string>
-		<string>KosugiMaru-Regular.ttf</string>
-		<string>LINESeedJP-Regular.ttf</string>
-		<string>LINESeedJP-Bold.ttf</string>
-		<string>DotGothic16-Regular.ttf</string>
-		<string>Mushin.otf</string>
-		<string>komorebi-gothic-P.ttf</string>
-		<string>HigureGothic-Regular.ttf</string>
-		<string>HigureGothic-Bold.ttf</string>
+		<string>Sample-YuseiMagic-Regular.ttf</string>
+		<string>Sample-KosugiMaru-Regular.ttf</string>
+		<string>Sample-LINESeedJP-Regular.ttf</string>
+		<string>Sample-DotGothic16-Regular.ttf</string>
+		<string>Sample-Mushin.otf</string>
+		<string>Sample-komorebi-gothic-P.ttf</string>
+		<string>Sample-HigureGothic-Regular.ttf</string>
 	</array>
 	<key>NSFaceIDUsageDescription</key>
 	<string>ロックしたトークルームを開くときに使います。</string>

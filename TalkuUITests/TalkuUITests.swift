@@ -117,11 +117,11 @@ final class TalkuUITests: XCTestCase {
         shot("09-hidden")
     }
 
-    /// どのフォントでも、入力欄の文字が切れない
+    /// 手元のサーバーから受け取る。どのフォントでも、入力欄の文字が切れない
     func testFonts() {
         for font in ["seed", "mushin", "komorebi", "higure"] {
             app = XCUIApplication()
-            app.launchArguments = ["-look.font", font, "-demo"]
+            app.launchArguments = ["-look.font", font, "-fonts", "http://127.0.0.1:8787", "-demo"]
             app.launch()
             XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
             row("メイン").tap()
@@ -129,6 +129,8 @@ final class TalkuUITests: XCTestCase {
             XCTAssertTrue(field.waitForExistence(timeout: 10))
             field.tap()
             field.typeText("qjgy あ永")
+            // 受け取り終わると、その場で切り替わる
+            Thread.sleep(forTimeInterval: 3)
             shot("f-\(font)")
         }
     }
@@ -392,7 +394,7 @@ final class TalkuUITests: XCTestCase {
 
     /// 記念日、テーマ、フォント
     func testDatesAndLook() {
-        launch()
+        launch("-fonts", "http://127.0.0.1:8787")
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
         app.buttons["記念日"].firstMatch.tap()
         XCTAssertTrue(text("11ヶ月").waitForExistence(timeout: 5))
@@ -424,6 +426,8 @@ final class TalkuUITests: XCTestCase {
         text("フォント").tap()
         XCTAssertTrue(app.buttons["油性マジック"].waitForExistence(timeout: 5))
         app.buttons["油性マジック"].tap()
+        let chosen = expectation(for: NSPredicate(format: "isSelected == true"), evaluatedWith: app.buttons["油性マジック"])
+        wait(for: [chosen], timeout: 15)
         shot("74-fonts")
         app.navigationBars["フォント"].buttons.firstMatch.tap()
         app.buttons["閉じる"].firstMatch.tap()

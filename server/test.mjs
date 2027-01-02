@@ -68,6 +68,11 @@ assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'http:/
 assert.equal((await call('POST', '/bark', { token: b.token, body: { key: 'bbbbbbbbbbbb' } })).status, 200)
 assert.equal((await settle(1))[0].device_key, 'bbbbbbbbbbbb')
 
+// アプリが受け取るフォント
+const font = await fetch(`${server}/fonts/Mushin.otf`)
+assert.deepEqual([font.status, Buffer.from(await font.arrayBuffer()).toString('latin1', 0, 4)], [200, 'OTTO'])
+assert.equal((await call('GET', '/fonts/none.ttf')).status, 404)
+
 // 送る、届く、二重に送っても1件
 let B = (await sync(b.token, 0)).rev
 const send = { op: randomUUID(), t: 'send', id: randomUUID(), room: main, text: 'おはよう' }

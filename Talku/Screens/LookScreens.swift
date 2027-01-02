@@ -71,18 +71,28 @@ private struct ThemePreview: View {
 
 struct FontScreen: View {
     private let look = Look.shared
+    private let fonts = Fonts.shared
+    /// 受け取り終わったら使うもの。待つあいだに別のものを押したら、そちらを使う
+    @State private var wanted: AppFont?
+    @State private var isFailed = false
 
     var body: some View {
         Form {
             ForEach(AppFont.allCases) { font in
-                Button { withAnimation { look.font = font } } label: {
+                Button { choose(font) } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(font.title).font(sample(font, 18))
-                            Text("“Talku” 2人だけの部屋。").font(sample(font, 15)).foregroundStyle(.secondary)
+                            Text(AppFont.sample).font(sample(font, 15)).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if look.font == font { QIcon(name: "check", size: 22).foregroundStyle(Color.brand) }
+                        if fonts.loading.contains(font) {
+                            ProgressView()
+                        } else if look.font == font {
+                            QIcon(name: "check", size: 22).foregroundStyle(Color.brand)
+                        } else if !fonts.has(font) {
+                            QIcon(name: "download", size: 22).foregroundStyle(.secondary)
+                        }
                     }
                     .padding(.vertical, 4)
                     .contentShape(.rect)
@@ -95,9 +105,25 @@ struct FontScreen: View {
         .formLook()
         .navigationTitle("フォント")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("ダウンロードできませんでした", isPresented: $isFailed) { Button("OK") {} }
+    }
+
+    private func choose(_ font: AppFont) {
+        guard !fonts.has(font) else {
+            wanted = nil
+            return withAnimation { look.font = font }
+        }
+        wanted = font
+        guard !fonts.loading.contains(font) else { return }
+        Task {
+            let isDone = await fonts.get(font)
+            guard wanted == font else { return }
+            wanted = nil
+            if isDone { withAnimation { look.font = font } } else { isFailed = true }
+        }
     }
 
     private func sample(_ font: AppFont, _ size: CGFloat) -> Font {
-        font.fileName(isBold: false).map { .custom($0, size: size) } ?? .system(size: size)
+        font.sampleName.map { .custom($0, size: size) } ?? .system(size: size)
     }
 }

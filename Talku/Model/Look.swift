@@ -47,18 +47,31 @@ enum AppFont: String, CaseIterable, Identifiable {
         }
     }
 
-    func fileName(isBold: Bool) -> String? {
+    /// 選ぶ画面の見本に出す文。変えたら tools/font-samples.py も実行する
+    static let sample = "“Talku” 2人だけの部屋。"
+
+    /// 受け取るファイル。太字があるものは、標準、太字の順
+    var files: [String] {
         switch self {
-        case .system: nil
-        case .yusei: "YuseiMagic-Regular"
-        case .kosugi: "KosugiMaru-Regular"
-        case .seed: isBold ? "LINESeedJP-Bold" : "LINESeedJP-Regular"
-        case .dot: "DotGothic16-Regular"
-        case .mushin: "Mushin"
-        case .komorebi: "komorebi-gothic-P"
-        case .higure: isBold ? "HigureGothic-Bold" : "HigureGothic-Regular"
+        case .system: []
+        case .yusei: ["YuseiMagic-Regular.ttf"]
+        case .kosugi: ["KosugiMaru-Regular.ttf"]
+        case .seed: ["LINESeedJP-Regular.ttf", "LINESeedJP-Bold.ttf"]
+        case .dot: ["DotGothic16-Regular.ttf"]
+        case .mushin: ["Mushin.otf"]
+        case .komorebi: ["komorebi-gothic-P.ttf"]
+        case .higure: ["HigureGothic-Regular.ttf", "HigureGothic-Bold.ttf"]
         }
     }
+
+    /// 文字を出すときの名前。まだ受け取っていなければ nil で、システムのフォントになる
+    @MainActor func name(isBold: Bool) -> String? {
+        guard self != .system, Fonts.shared.has(self), let file = isBold ? files.last : files.first else { return nil }
+        return Fonts.name(file)
+    }
+
+    /// 見本だけのフォント。アプリに入っている
+    var sampleName: String? { files.first.map { "Sample-\(Fonts.name($0))" } }
 }
 
 /// 見た目の設定。この端末だけのもの
@@ -101,7 +114,7 @@ final class Look {
         for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
             scene.windows.forEach { $0.overrideUserInterfaceStyle = style }
         }
-        let title = font.fileName(isBold: true).flatMap { UIFont(name: $0, size: 17) }
+        let title = font.name(isBold: true).flatMap { UIFont(name: $0, size: 17) }
         UINavigationBar.appearance().titleTextAttributes = title.map { [.font: $0] }
     }
 }
@@ -118,7 +131,7 @@ final class Look {
     /// 選んだフォントでの文字。太さを省くと、その大きさの標準
     static func ui(_ style: Font.TextStyle, _ weight: Font.Weight? = nil) -> Font {
         let weight = weight ?? (style == .headline ? .semibold : .regular)
-        guard let name = Look.shared.font.fileName(isBold: isBold(weight)) else { return .system(style).weight(weight) }
+        guard let name = Look.shared.font.name(isBold: isBold(weight)) else { return .system(style).weight(weight) }
         let size: CGFloat = switch style {
         case .largeTitle: 34
         case .title: 28
@@ -135,7 +148,7 @@ final class Look {
     }
 
     static func ui(size: CGFloat, _ weight: Font.Weight = .regular) -> Font {
-        guard let name = Look.shared.font.fileName(isBold: isBold(weight)) else { return .system(size: size, weight: weight) }
+        guard let name = Look.shared.font.name(isBold: isBold(weight)) else { return .system(size: size, weight: weight) }
         return .custom(name, fixedSize: size)
     }
 

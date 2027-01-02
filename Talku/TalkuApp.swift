@@ -66,6 +66,8 @@ struct RootView: View {
             Button("OK") {}
         }
         .environment(\.font, Look.shared.font == .system ? nil : .ui(.body))
+        // 選んであるフォントが端末になければ、受け取っておく
+        .task(id: phase) { if phase == .active, await Fonts.shared.get(Look.shared.font) { Look.shared.apply() } }
         // 文の中の「@ルーム名」を押したときは、アプリの外へ出ずに移る
         .environment(\.openURL, OpenURLAction { url in
             guard url.scheme == "talku" else { return .systemAction }

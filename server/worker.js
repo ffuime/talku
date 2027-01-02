@@ -895,7 +895,7 @@ code{font:600 24px/1 ui-monospace,monospace;letter-spacing:.06em;user-select:all
 async function notifyIcon(file, env) {
   const [, look, name, tint] = ICON.exec(file ?? '') ?? []
   if (!look || !Object.hasOwn(TINTS, tint)) throw new Refusal(404, 'not_found')
-  const found = await env.ICONS.fetch(`https://icons/${look}/${name}.png`)
+  const found = await env.ASSETS.fetch(`https://assets/${look}/${name}.png`)
   if (found.status !== 200) throw new Refusal(404, 'not_found')
   const png = new Uint8Array(await found.arrayBuffer()), color = [16, 8, 0].map(shift => TINTS[tint] >> shift & 255)
   const paper = look === 'status' ? color : color.map(v => 255 + (v - 255) * (look === 'face' ? 0.2 : 0.16)), ink = look === 'status' ? [255, 255, 255] : color

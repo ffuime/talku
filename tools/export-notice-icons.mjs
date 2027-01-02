@@ -1,4 +1,4 @@
-// 通知に出すアイコンを server/icons に書き出す。export-qicons.mjs でアイコンを変えたら、これも実行する。
+// 通知に出すアイコンを server/assets に書き出す。export-qicons.mjs でアイコンを変えたら、これも実行する。
 //   node tools/export-notice-icons.mjs [ChromeかEdgeの場所]
 // 1つのアイコンにつきPNGを1枚だけ作る。中身は「地の色から絵の色まで」の16段階で、色はサーバーが配るときに入れる
 import fs from 'node:fs'
@@ -7,7 +7,7 @@ import path from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { crc32, deflateSync } from 'node:zlib'
 
-const root = path.join(import.meta.dirname, '..'), out = path.join(root, 'server/icons'), SIZE = 168
+const root = path.join(import.meta.dirname, '..'), out = path.join(root, 'server/assets'), SIZE = 168
 const read = file => fs.readFileSync(path.join(root, file), 'utf8')
 const browser = process.argv[2] ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 // 見た目ごとの、絵の入った場所・名前の終わり・絵の大きさ(アプリの RoomIcon、Face、StatusBadge と同じ)
@@ -53,7 +53,7 @@ const chunk = (type, data) => {
   return Buffer.concat([size, body, crc])
 }
 const head = Buffer.from([0, 0, 0, SIZE, 0, 0, 0, SIZE, 4, 3, 0, 0, 0])
-fs.rmSync(out, { recursive: true, force: true })
+for (const look in looks) fs.rmSync(path.join(out, look), { recursive: true, force: true })
 let total = 0
 jobs.forEach(({ file }, i) => {
   const rows = images[i].match(new RegExp(`.{${SIZE}}`, 'g')).map(row => Buffer.from(`00${row}`, 'hex'))

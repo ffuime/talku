@@ -107,7 +107,7 @@ extension UIColor {
     /// 吹き出しの文字。設定した大きさにする
     static var message: Font {
         let size = 17 * Prefs.now.textScale
-        guard let name = Look.shared.font.fileName(isBold: false) else { return .system(size: UIFontMetrics(forTextStyle: .body).scaledValue(for: size)) }
+        guard let name = Look.shared.font.name(isBold: false) else { return .system(size: UIFontMetrics(forTextStyle: .body).scaledValue(for: size)) }
         return .custom(name, size: size, relativeTo: .body)
     }
 }
