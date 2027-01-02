@@ -16,25 +16,30 @@ final class DayPin {
         var isPast = false
         /// 前の日付を押し上げる高さ
         var push: CGFloat = 0
+        /// 日付の背景の濃さ。貼り付いた所から離れるほど濃くなる
+        var depth: CGFloat = 1
     }
 
     /// 貼り付いたときの、文字の上端
     var line: CGFloat = 0
     private(set) var day: String?
     private(set) var push: CGFloat = 0
+    private(set) var depth: CGFloat = 1
     @ObservationIgnored private var holder: String?
     @ObservationIgnored private var pusher: String?
 
     nonisolated static func place(_ frame: CGRect, hasDay: Bool, line: CGFloat, tail: CGFloat) -> Place {
         let top = frame.minY + (hasDay ? lead : 0)
         return Place(isHolding: top <= line && line < frame.maxY, isPast: hasDay && top <= line,
-                     push: hasDay && frame.minY > line ? max(0, line + tail - frame.minY) : 0)
+                     push: hasDay && frame.minY > line ? max(0, line + tail - frame.minY) : 0,
+                     depth: hasDay ? min(1, max(0, (line - top) / 14)) : 1)
     }
 
     func update(_ id: String, _ name: String?, _ place: Place) {
         if place.isHolding {
             holder = id
             if day != name { day = name }
+            if depth != place.depth { depth = place.depth }
         } else if holder == id {
             holder = nil
             if day != nil { day = nil }
@@ -64,17 +69,19 @@ struct DayBadge: View {
                     .contentTransition(.identity)
                     .padding(.horizontal, 12)
                     .padding(.vertical, DayPin.inset)
-                    // 後ろを通る文字と重なっても読めるように、少しだけ地の色を足す
-                    .glassEffect(.regular.tint(Color.page.opacity(0.5)), in: .capsule)
+                    .background {
+                        // 後ろを通る文字と重なっても読めるように、少しだけ地の色を足す
+                        Color.clear.glassEffect(.regular.tint(Color.page.opacity(0.5)), in: .capsule).opacity(pin.depth)
+                    }
                     .padding(.top, 4)
                     .offset(y: -pin.push)
                     .opacity(1 - pin.push / DayPin.tail)
                     .accessibilityIdentifier("day-pin")
-                    .transition(.opacity)
+                    // 流れてきた日付と同じ場所で入れ替わるので、動きは付けない
+                    .transition(.identity)
             }
         }
         .frame(maxWidth: .infinity)
-        .animation(.easeOut(duration: 0.15), value: pin.day)
         .allowsHitTesting(false)
     }
 }

@@ -51,12 +51,16 @@ struct Flight {
 }
 
 /// 飛び出してからの時間。描くのが間に合わなくても、途中の形を飛ばさない
-private final class FlightClock {
+final class FlightClock {
+    /// 1コマで進める、いちばん長い秒数
+    private let step: Double
     private var last: Date?
     private var elapsed = 0.0
 
+    init(step: Double = 1.0 / 40) { self.step = step }
+
     func tick(_ now: Date) -> Double {
-        if let last { elapsed += min(max(0, now.timeIntervalSince(last)), 1.0 / 40) }
+        if let last { elapsed += min(max(0, now.timeIntervalSince(last)), step) }
         last = now
         return elapsed
     }

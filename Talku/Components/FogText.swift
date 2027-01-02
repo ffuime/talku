@@ -5,8 +5,8 @@ struct FogText: View {
     private enum Phase {
         /// 霧のまま
         case still
-        /// 送ったばかり。この時刻から、文字が霧になっていく
-        case fading(Date)
+        /// 送ったばかり。文字が霧になっていく
+        case fading
         /// この時刻から、霧が晴れていく
         case clearing(Date)
         /// ふつうの文字
@@ -24,6 +24,8 @@ struct FogText: View {
     let open: () -> Void
     @State private var phase: Phase
     @State private var isSeen = true
+    /// 画面に出てから数える。送った直後は、描くのが遅れることがある
+    @State private var clock = FlightClock(step: 1.0 / 15)
 
     /// startsClear は、送った瞬間だけ true。文字のまま飛び出してから、霧になる
     init(line: Line, text: AttributedString, color: Color, accent: Color, startsClear: Bool, open: @escaping () -> Void) {
@@ -32,7 +34,7 @@ struct FogText: View {
         self.color = color
         self.accent = accent
         self.open = open
-        _phase = State(initialValue: !line.isSealed ? .clear : startsClear ? .fading(Date().addingTimeInterval(0.55)) : .still)
+        _phase = State(initialValue: !line.isSealed ? .clear : startsClear ? .fading : .still)
     }
 
     var body: some View {
@@ -73,7 +75,8 @@ struct FogText: View {
         func part(_ start: Date) -> Double { min(1, max(0, now.timeIntervalSince(start) / Self.length)) }
         switch phase {
         case .still: return 0
-        case .fading(let start): return 1 - part(start)
+        // 飛び出して、着いてから
+        case .fading: return 1 - min(1, max(0, (clock.tick(now) - 0.6) / Self.length))
         case .clearing(let start): return part(start)
         case .clear: return 1
         }
