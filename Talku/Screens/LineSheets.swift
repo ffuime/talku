@@ -217,7 +217,9 @@ private struct SearchList<Header: View>: View {
     var body: some View {
         List {
             header
-            ForEach(found) { LineButton(line: $0, talk: talk) }
+            ForEach(found) { line in
+                LineButton(line: line, talk: talk).listRowSeparator(line.id == found.first?.id ? .hidden : .automatic, edges: .top)
+            }
             if found.isEmpty, !text.isEmpty {
                 Text("見つかりませんでした").font(.ui(.body)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                     .listRowSeparator(.hidden).listRowBackground(Color.clear)
