@@ -33,23 +33,24 @@ export function curve(path, width, count = 420) {
   return out
 }
 
-/// その点の上にある線を、下から順に
-function near(c, x, y, reach) {
+/// その升目の近くを通る点の番号。遠い点は数えずに済ませる
+function near(c, x, y) {
   c.cells ??= new Map()
   const i = Math.floor(x / 24), j = Math.floor(y / 24), key = i * 4096 + j
-  let d = c.cells.get(key)
-  if (d === undefined) { d = Math.min(...c.map((p) => (Math.hypot(i * 24 + 12 - p.x, j * 24 + 12 - p.y) - 24) / p.r)); c.cells.set(key, d) }
-  return d < reach
+  let found = c.cells.get(key)
+  if (!found) c.cells.set(key, found = [...c.keys()].filter((n) => (Math.hypot(i * 24 + 12 - c[n].x, j * 24 + 12 - c[n].y) - 24) / c[n].r < 2.1))
+  return found
 }
 
+/// その点の上にある線を、下から順に
 function hits(c, x, y, reach) {
-  const list = []
-  if (!near(c, x, y, reach)) return list
-  let before = Infinity, now = Infinity
-  const s = (i) => Math.hypot(x - c[i].x, y - c[i].y) / c[i].r
-  let next = s(0)
-  for (let i = 0; i < c.length; i++) {
-    before = now; now = next; next = i + 1 < c.length ? s(i + 1) : Infinity
+  const list = [], s = (i) => c[i] ? Math.hypot(x - c[i].x, y - c[i].y) / c[i].r : Infinity
+  let at = -2, now = Infinity, next = Infinity
+  for (const i of near(c, x, y)) {
+    const before = i === at + 1 ? now : s(i - 1)
+    now = i === at + 1 ? next : s(i)
+    next = s(i + 1)
+    at = i
     if (now < reach && now <= before && now < next) {
       // 点と点のあいだまで詰める
       let best = null
@@ -80,8 +81,8 @@ export function render(c, look, size, ss = 2) {
     // 光は左上から。線の影が右下へ落ち、まん中には集まった光が残る
     let dark = 0, lit = 0
     for (const h of hits(c, x - look.fall * 0.62, y - look.fall, 2.1)) if (h.t > t + gap || t < 0) {
-      dark = Math.max(dark, smooth(1.9, 0.45, h.s))
-      lit = Math.max(lit, smooth(0.62, 0, h.s))
+      dark = Math.max(dark, smooth(1.9, 0.45, h.s) * mix(0.35, 1, smooth(18, 56, h.r)))
+      lit = Math.max(lit, smooth(0.62, 0, h.s) * smooth(34, 60, h.r))
     }
     return [dark, lit]
   }
