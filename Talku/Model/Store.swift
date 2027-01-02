@@ -593,7 +593,7 @@ final class Store {
             defer { shrinking = nil }
             struct Old: Decodable { let keys: [String] }
             struct Keep: Encodable { let key: String }
-            func send(_ method: String, _ path: String, _ body: Data? = nil, type: String = "application/json", isSmall: Bool = false) async -> Data? {
+            @MainActor func send(_ method: String, _ path: String, _ body: Data? = nil, type: String = "application/json", isSmall: Bool = false) async -> Data? {
                 guard let account, !Task.isCancelled else { return nil }
                 var request = URLRequest(url: base.appending(path: path), timeoutInterval: 120)
                 request.httpMethod = method
