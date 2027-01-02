@@ -133,6 +133,15 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         NSLog("HOLD ask at \(location) hit \(hit != nil) marks \(marks.allObjects.count) live \(marks.allObjects.filter { $0.window != nil }.count) held \(hit?.held != nil) selecting \(hit?.held?.talk.selection != nil)")
         guard let scroll, let mark = hit, let held = mark.held, held.talk.selection == nil else { return nil }
         let frame = mark.convert(mark.bounds, to: scroll)
+        func lap(_ name: String, _ work: () -> Void) { let t = CACurrentMediaTime(); work(); NSLog("HOLD \(name) \(CACurrentMediaTime() - t)") }
+        lap("detector") { _ = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) }
+        lap("linked") { _ = BubbleView.linked(held.line) }
+        lap("screen") {
+            guard let window = scroll.window else { return }
+            let area = scroll.convert(frame, to: window)
+            _ = UIGraphicsImageRenderer(size: area.size).image { _ in window.drawHierarchy(in: CGRect(x: -area.minX, y: -area.minY, width: window.bounds.width, height: window.bounds.height), afterScreenUpdates: false) }
+        }
+        lap("text") { _ = ImageRenderer(content: Text("あいう")).uiImage }
         let item = Item(held: held, frame: frame, image: Self.draw(held, frame.size, scroll.traitCollection))
         NSLog("HOLD drew \(CACurrentMediaTime() - began)")
         self.item = item

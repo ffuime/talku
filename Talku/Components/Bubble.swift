@@ -322,7 +322,7 @@ struct BubbleView: View {
     }
 
     /// 文の中のURLと「@ルーム名」を押せるようにする
-    private static func linked(_ line: Line) -> AttributedString {
+    static func linked(_ line: Line) -> AttributedString {
         let text = line.text
         var result = AttributedString(text)
         func link(_ range: Range<String.Index>, _ url: URL, _ style: (inout AttributedSubstring) -> Void) {
