@@ -176,6 +176,62 @@ final class TalkuUITests: XCTestCase {
         shot("26-locked-room")
     }
 
+    /// 内容を隠したメッセージと、上に貼り付く日付
+    func testFog() {
+        launch("-fog", "YES")
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+        // 一覧にも、中身は出さない
+        XCTAssertTrue(text("1件のメッセージ").exists)
+        XCTAssertFalse(text("ハンバーグ").exists)
+        shot("d0-home")
+        row("メイン").tap()
+        let field = app.descendants(matching: .any)["message-text"].firstMatch, fog = text("隠されたメッセージ")
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(fog.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("ハンバーグ").exists)
+        shot("d1-fog")
+        // 長押しのメニューからも、中身は取り出せない
+        menu(fog)
+        XCTAssertTrue(app.buttons["ピン留め"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["コピー"].exists)
+        shot("d1-menu")
+        app.buttons["ピン留め"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["選択"].waitForNonExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1)
+        fog.tap()
+        XCTAssertTrue(text("ハンバーグ").waitForExistence(timeout: 5))
+        XCTAssertTrue(fog.waitForNonExistence(timeout: 5))
+        shot("d2-open")
+        // 自分が送ったものも、タップするまで霧のまま
+        field.tap()
+        field.typeText("surprise")
+        menu(app.buttons["送信"].firstMatch)
+        XCTAssertTrue(app.buttons["内容を隠して送信"].waitForExistence(timeout: 5))
+        app.buttons["内容を隠して送信"].firstMatch.tap()
+        XCTAssertTrue(fog.waitForExistence(timeout: 5))
+        XCTAssertFalse(text("surprise").exists)
+        shot("d3-sent")
+        fog.tap()
+        XCTAssertTrue(text("surprise").waitForExistence(timeout: 5))
+        XCTAssertTrue(fog.waitForNonExistence(timeout: 5))
+        shot("d4-sent-open")
+
+        // さかのぼると、その日の日付が上に貼り付く
+        let day = app.descendants(matching: .any)["day-pin"].firstMatch
+        var seen: [String] = []
+        for index in 0..<9 {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.37)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            shot("d5-day-\(index)")
+            if day.exists {
+                seen.append(day.label)
+                XCTAssertLessThan(day.frame.midY, app.frame.height * 0.2)
+            }
+        }
+        print("DAYS \(seen)")
+        XCTAssertGreaterThan(Set(seen).count, 1, "\(seen)")
+    }
+
     /// 設定の中で、見える所まで送ってから押す
     private func open(_ title: String) {
         let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
@@ -554,6 +610,7 @@ final class TalkuUITests: XCTestCase {
         // 指で途中まで戻すと、ルームの下にタブバーが見える
         row("ちょいメモ").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1)
         let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.4))
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))

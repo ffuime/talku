@@ -5,6 +5,8 @@ struct TalkRow: Identifiable, Equatable {
     var lines: [Line]
     /// 日付の区切り。同じ日の続きなら nil
     var day: String?
+    /// この行の日付。上に貼り付けて出す
+    var date: String?
     var gap: CGFloat = 0
     var isMine = false
     /// 続けて送ったうちの、いちばん下
@@ -58,6 +60,7 @@ struct TalkRow: Identifiable, Equatable {
         }
         func isRead(_ line: Line) -> Bool { line.authorID == store.myID && line.isSent && line.seq <= partnerRead }
 
+        var date: String?
         for index in rows.indices {
             let first = rows[index].lines[0], last = rows[index].last
             let previous = index > 0 ? rows[index - 1].last : nil, next = index + 1 < rows.count ? rows[index + 1].lines[0] : nil
@@ -65,6 +68,8 @@ struct TalkRow: Identifiable, Equatable {
             let isMine = last.authorID == store.myID, time = last.sentAt.timeLabel
             rows[index].isMine = isMine
             rows[index].day = isNewDay ? first.sentAt.dayLabel : nil
+            date = rows[index].day ?? date
+            rows[index].date = date
             let follows = previous.map { isTogether($0, first) } == true
             rows[index].gap = isNewDay || follows ? 3 : previous?.authorID == first.authorID && previous?.isScheduled == first.isScheduled ? 9 : 14
             rows[index].isLast = next.map { !isTogether(last, $0) } ?? true
@@ -93,14 +98,33 @@ struct TalkRow: Identifiable, Equatable {
 struct TalkRowView: View {
     let row: TalkRow
     let talk: Talk
+    /// 日付を貼り付ける所。なければ、日付はほかの行と一緒に流れる
+    var pin: DayPin?
+    @State private var isPast = false
 
     var body: some View {
+        if let pin {
+            let hasDay = row.day != nil, line = pin.line, tail = DayPin.tail
+            content
+                .onGeometryChange(for: DayPin.Place.self) { DayPin.place($0.frame(in: .global), hasDay: hasDay, line: line, tail: tail) } action: { place in
+                    pin.update(row.id, row.date, place)
+                    if isPast != place.isPast { isPast = place.isPast }
+                }
+                .onDisappear { pin.update(row.id, nil, DayPin.Place()) }
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
         VStack(spacing: 0) {
             if let day = row.day {
                 Text(day)
                     .font(.ui(.caption, .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.top, 18)
+                    // 貼り付いているあいだは、上の日付に任せる
+                    .opacity(isPast ? 0 : 1)
+                    .padding(.top, DayPin.lead)
                     .padding(.bottom, 10)
             }
             MessageRow(row: row, talk: talk).padding(.top, row.gap)

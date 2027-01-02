@@ -228,6 +228,8 @@ final class Message {
     var isPinned = false
     /// 「あとで返信」を付けた人
     var laterBy: String?
+    /// 内容を隠して送られて、このiPhoneではまだ開いていない
+    var isSealed = false
 
     var kind: MessageKind { MessageKind(rawValue: kindRaw) ?? .text }
     var isScheduled: Bool { seq == Self.scheduled }
@@ -244,7 +246,8 @@ final class Message {
 
     /// 1行で表したもの
     var summary: String {
-        switch kind {
+        if isSealed { return "1件のメッセージ" }
+        return switch kind {
         case .text: text.split(whereSeparator: \.isNewline).joined(separator: " ")
         case .file: data.name ?? kind.title
         case .location: data.name ?? kind.title
@@ -274,7 +277,7 @@ struct Line: Identifiable, Equatable {
     let kind: MessageKind
     let data: MessageData
     let replyID: String?, laterBy: String?
-    let isEdited: Bool, isPinned: Bool
+    let isEdited: Bool, isPinned: Bool, isSealed: Bool
     let reactions: [String: String]
     let summary: String
 
@@ -298,6 +301,7 @@ struct Line: Identifiable, Equatable {
         laterBy = message.laterBy
         isEdited = message.isEdited
         isPinned = message.isPinned
+        isSealed = message.isSealed
         reactions = message.reactions
         summary = message.summary
     }

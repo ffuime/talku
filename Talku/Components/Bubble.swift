@@ -390,7 +390,7 @@ struct BubbleView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let quote = row.quote { QuoteView(quote: quote, isOnColor: isOnColor, talk: talk) }
                 inside(isOnColor: isOnColor)
-                if line.kind == .text, Prefs.now.showsLinks, let url = Links.first(in: line.text) { LinkCard(url: url) }
+                if line.kind == .text, !line.isSealed, Prefs.now.showsLinks, let url = Links.first(in: line.text) { LinkCard(url: url) }
             }
             .offset(x: -spare.width)
             .foregroundStyle(isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText)
@@ -405,6 +405,7 @@ struct BubbleView: View {
                     shape.fill(row.isMine ? Color.bubble : Color.partnerBubble).padding(.leading, -spare.width).padding(.vertical, -spare.height / 2)
                 }
             }
+            .gesture(TapGesture().onEnded { talk.unseal(line) }, isEnabled: line.isSealed)
             .onGeometryChange(for: CGSize.self) { $0.size } action: { if launch != nil { size = $0 } }
             .animation(Self.change, value: [row.isLast, row.joinsTop, row.joinsBottom])
         } else {
@@ -417,7 +418,10 @@ struct BubbleView: View {
         switch line.kind {
         case .file: FileView(line: line, talk: talk)
         case .voice: VoiceView(line: line, isOnColor: isOnColor)
-        default: Text(Self.linked(line)).font(.message).tint(isOnColor ? Color.bubbleText : Prefs.now.partnerBubble == nil || row.isMine ? Color.brand : Color.partnerBubbleText)
+        default:
+            FogText(line: line, text: Self.linked(line), color: isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText,
+                    accent: isOnColor ? Color.bubbleText : Prefs.now.partnerBubble == nil || row.isMine ? Color.brand : Color.partnerBubbleText, startsClear: launch != nil)
+                .font(.message)
         }
     }
 

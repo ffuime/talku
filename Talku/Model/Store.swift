@@ -217,6 +217,7 @@ final class Store {
         if let file, let key = data?.key { Files.keep(file, key) }
         let message = Message(roomID: room.id, authorID: myID, kind: kind, text: text, data: data, sentAt: way.due ?? Date(),
                               seq: way.due == nil ? Message.waiting : Message.scheduled, replyID: way.reply)
+        message.isSealed = way.isHidden && kind == .text && !room.isLocked
         context.insert(message)
         if way.due == nil {
             room.lastText = message.summary
@@ -272,6 +273,11 @@ final class Store {
     func setPinned(_ message: Message, _ value: Bool) {
         message.isPinned = value
         enqueue(Op(t: "pin", id: message.id, value: value))
+    }
+
+    func unseal(_ message: Message) {
+        message.isSealed = false
+        touch(message.roomID)
     }
 
     func setLater(_ message: Message, _ value: Bool) {
@@ -539,7 +545,7 @@ final class Store {
         struct MessageRow: Decodable {
             let id: String, room: String, author: String, seq: Int, sent: Double, text: String, kind: String
             let data: MessageData?, reply: String?, reactions: [String: String], later: String?, due: Double?
-            let edited: Bool, pinned: Bool, gone: Bool
+            let edited: Bool, pinned: Bool, gone: Bool, hidden: Bool?
         }
         struct StickerRow: Decodable { let id: String, key: String, at: Double, deleted: Bool }
         struct DateRow: Decodable { let id: String, name: String, icon: String, tint: String, day: String, yearly: Bool, deleted: Bool }
@@ -722,7 +728,10 @@ final class Store {
                     message.isPinned = row.pinned
                     message.laterBy = row.later
                     message.reactions = row.reactions
-                    if known[row.id] == nil { context.insert(message) }
+                    if known[row.id] == nil {
+                        message.isSealed = row.hidden == true && message.kind == .text
+                        context.insert(message)
+                    }
                 }
             }
 

@@ -198,6 +198,12 @@ final class Talk {
     func react(_ line: Line, _ emoji: String) { change(line) { store.react($0, emoji) } }
     func setPinned(_ line: Line, _ value: Bool) { change(line) { store.setPinned($0, value) } }
     func setLater(_ line: Line, _ value: Bool) { change(line) { store.setLater($0, value) } }
+    /// 隠されたメッセージを開く。一度開いたら、開いたまま
+    func unseal(_ line: Line) {
+        Haptic.tap(.light)
+        change(line) { store.unseal($0) }
+    }
+
     func unsend(_ line: Line) {
         if mode?.line.id == line.id { cancelMode() }
         change(line) { store.unsend($0) }

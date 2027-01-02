@@ -445,7 +445,7 @@ private struct Palette: View {
             if hasTree { children.append(MenuRow(title: "返信ツリー", icon: "thread") { talk.sheet = .tree(line.id) }) }
             main.append(MenuRow(title: "返信", icon: "reply", children: children))
         }
-        if isMine, line.kind == .text { main.append(edit) }
+        if isMine, line.kind == .text, !line.isSealed { main.append(edit) }
         main.append(MenuRow(title: line.isPinned ? "ピン留めを外す" : "ピン留め", icon: line.isPinned ? "pin-off" : "pin") { talk.setPinned(line, !line.isPinned) })
         main += copy
         if !talk.isThread { main.append(MenuRow(title: "選択", icon: "cursor") { withAnimation { talk.selection = Set(row.lines.map(\.id)) } }) }
@@ -467,7 +467,7 @@ private struct Palette: View {
 
     private var copy: [MenuRow] {
         switch line.kind {
-        case .text: [MenuRow(title: "コピー", icon: "copy") { UIPasteboard.general.string = line.text }]
+        case .text: line.isSealed ? [] : [MenuRow(title: "コピー", icon: "copy") { UIPasteboard.general.string = line.text }]
         case .image: [MenuRow(title: "コピー", icon: "copy") {
             Task { if let key = line.data.key, let image = await Files.image(key, maxPixel: 2048) { UIPasteboard.general.image = image } }
         }]

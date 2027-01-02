@@ -229,7 +229,8 @@ private struct SearchList<Header: View>: View {
         .task(id: Guard.shared.mark(rooms)) {
             let lines = if let talk { Store.shared.lines(in: talk.room) { !$0.isScheduled } } else { await Store.shared.lines() }
             guard !Task.isCancelled else { return }
-            all = lines.map { ($0.summary.searchKey, $0) }
+            // まだ開いていないものは、探しても出さない
+            all = lines.filter { !$0.isSealed }.map { ($0.summary.searchKey, $0) }
             find()
         }
         .onChange(of: text) { find() }

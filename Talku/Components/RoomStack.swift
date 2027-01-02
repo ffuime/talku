@@ -128,6 +128,10 @@ private final class PopGate: NSObject, UIGestureRecognizerDelegate {
         original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
     }
 
+    /// 元のままだと、バーを隠しているあいだは指を受け取らない
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
+
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let navigation, navigation.viewControllers.count > 1, navigation.transitionCoordinator == nil else { return false }
         if gesture is UIScreenEdgePanGestureRecognizer { return true }

@@ -26,6 +26,7 @@ private struct RoomTalk: View {
     @Environment(\.scenePhase) private var phase
     /// 新しい順
     @Query private var latest: [Message]
+    @State private var pin = DayPin()
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
     @State private var isAway = false
     @State private var isEditing = false
@@ -53,6 +54,7 @@ private struct RoomTalk: View {
         let newest = lines.last { !$0.isScheduled }
 
         scroller(rows, lines, newest)
+        .overlay(alignment: .top) { DayBadge(pin: pin) }
         .background { BackdropView(id: Backdrop.chosen(room.id)).ignoresSafeArea() }
         .overlay(alignment: .bottom) { Fade(dock: talk.dock, room: room.id) }
         .overlay(alignment: .bottom) { StickerDock(talk: talk) }
@@ -207,11 +209,11 @@ private struct RoomTalk: View {
                 if latest.count >= limit {
                     ProgressView().padding(20).onAppear { load(nil) }
                 }
-                ForEach(rows[..<start]) { TalkRowView(row: $0, talk: talk).padding(.horizontal, 10) }
+                ForEach(rows[..<start]) { TalkRowView(row: $0, talk: talk, pin: pin).padding(.horizontal, 10) }
             }
             VStack(spacing: 0) {
                 ForEach(rows[start...]) { row in
-                    TalkRowView(row: row, talk: talk).padding(.horizontal, 10)
+                    TalkRowView(row: row, talk: talk, pin: pin).padding(.horizontal, 10)
                         .transition(talk.launch?.id == row.last.id ? AnyTransition.identity : AnyTransition.opacity)
                 }
                 if store.typingRoom == room.id {
@@ -272,7 +274,7 @@ private struct RoomTalk: View {
 
     private func selectionBar(_ lines: [Line]) -> some View {
         let chosen = lines.filter { talk.selection?.contains($0.id) == true }
-        let texts = chosen.filter { $0.kind == .text }.map(\.text)
+        let texts = chosen.filter { $0.kind == .text && !$0.isSealed }.map(\.text)
         return HStack(spacing: 0) {
             barButton("コピー", "copy", isOn: !texts.isEmpty) {
                 UIPasteboard.general.string = texts.joined(separator: "\n")

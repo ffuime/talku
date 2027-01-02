@@ -90,6 +90,15 @@ import SwiftUI
         add("main", "2", 12 * minute, "いいよ〜")
         add("main", "1", 10 * minute, "やった")
         add("main", "1", 2 * minute, "先に着いたら\n中で待ってて")
+        // -fog YES を渡すと、まだ開いていない隠されたメッセージを足す
+        if UserDefaults.standard.bool(forKey: "fog") {
+            let message = Message(roomID: "main", authorID: "2", text: "今夜は、君の好きなハンバーグにしたよ", sentAt: now.addingTimeInterval(-minute), seq: seq)
+            message.isSealed = true
+            context.insert(message)
+            seq += 1
+            made["main"]?.lastText = message.summary
+            made["main"]?.updatedAt = message.sentAt
+        }
         Files.demo(face("cat", .clear, UIColor(hex: 0x5A9F84)), "demo-icon")
         Links.shared.demo("https://ffui.me/qicons/", Links.Card(title: "Qicons", picture: "demo-icon", isIcon: true))
         add("memo", "1", 4 * hour, "アイコンはffui.me/qicons/で見られるよ")
