@@ -8,10 +8,15 @@ struct BubbleShape: Shape {
     let isMine: Bool
     let hasTail: Bool
     var corner: CGFloat = 19
+    var joinsTop = false
+    var joinsBottom = false
 
     func path(in rect: CGRect) -> Path {
         let body = CGRect(x: rect.minX, y: rect.minY, width: rect.width, height: rect.height - (hasTail ? Self.tail : 0))
-        let shape = Path(roundedRect: body, cornerRadius: min(corner, body.height / 2), style: .continuous)
+        let round = min(corner, body.height / 2), joined = min(7, round), top = joinsTop ? joined : round, bottom = joinsBottom ? joined : round
+        let corners = RectangleCornerRadii(topLeading: isMine ? round : top, bottomLeading: isMine ? round : bottom,
+                                           bottomTrailing: isMine ? bottom : round, topTrailing: isMine ? top : round)
+        let shape = Path(roundedRect: body, cornerRadii: corners, style: .continuous)
         guard hasTail else { return shape }
         func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: isMine ? body.maxX - x : body.minX + x, y: body.maxY + y) }
         var tail = Path()
@@ -276,12 +281,16 @@ struct BubbleView: View {
 
     private var line: Line { row.last }
 
+    @MainActor static func shape(_ row: TalkRow) -> BubbleShape {
+        BubbleShape(isMine: row.isMine, hasTail: row.isLast, corner: Prefs.now.corner, joinsTop: row.joinsTop, joinsBottom: row.joinsBottom)
+    }
+
     /// 吹き出しの中に入れるもの。写真やスタンプは、そのまま置く
     static func holds(_ line: Line) -> Bool { [.text, .file, .voice].contains(line.kind) }
 
     var body: some View {
         if Self.holds(line) {
-            let shape = BubbleShape(isMine: row.isMine, hasTail: row.isLast, corner: Prefs.now.corner), isOnColor = row.isMine && !line.isScheduled
+            let shape = Self.shape(row), isOnColor = row.isMine && !line.isScheduled
             VStack(alignment: .leading, spacing: 6) {
                 if let quote = row.quote { QuoteView(quote: quote, isOnColor: isOnColor, talk: talk) }
                 inside(isOnColor: isOnColor)

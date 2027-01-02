@@ -30,7 +30,7 @@ final class Prefs {
         var title: String { self == .light ? "軽い" : self == .standard ? "標準" : "高画質" }
         /// 長い辺の大きさ
         var pixel: CGFloat { self == .light ? 1280 : self == .standard ? 2048 : 4096 }
-        var jpeg: CGFloat { self == .light ? 0.7 : self == .standard ? 0.82 : 0.9 }
+        var detail: CGFloat { self == .light ? 0.55 : self == .standard ? 0.68 : 0.82 }
     }
 
     struct Values: Codable, Equatable {

@@ -8,6 +8,8 @@ const LIMIT = {
 }
 // Cloudflareの大阪の拠点からはBarkにつながらない。データの置き場所は動かせないので、つながらなければ別の地域から送る
 const WAYS = [null, 'wnam', 'enam']
+// 半年より前の写真は小さくして、長くためられるようにする。ピン留めしたものと、もともと小さいものはそのまま
+const OLD = { age: 183 * 86_400_000, size: 250_000, page: 10, types: "('image/jpeg', 'image/heic')" }
 const CHUNK = 1_500_000, DAY = 86_400_000, JST = 9 * 3_600_000
 const KINDS = { text: null, image: '写真を送信しました', file: 'ファイルを送信しました', voice: 'ボイスメッセージを送信しました', location: '場所を送信しました', sticker: 'スタンプを送信しました' }
 const ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
@@ -139,7 +141,9 @@ export class Couple extends DurableObject {
       later: 'TEXT', silent: 'INTEGER NOT NULL DEFAULT 0', hidden: 'INTEGER NOT NULL DEFAULT 0', due: 'INTEGER', gone: 'INTEGER NOT NULL DEFAULT 0', hid: "TEXT NOT NULL DEFAULT ''",
     })) if (!has.has(name)) this.sql.exec(`ALTER TABLE messages ADD COLUMN ${name} ${type}`)
     if (!this.rows("SELECT name FROM pragma_table_info('members')").some(c => c.name === 'alerts')) this.sql.exec('ALTER TABLE members ADD COLUMN alerts TEXT')
+    if (!this.rows("SELECT name FROM pragma_table_info('files')").some(c => c.name === 'small')) this.sql.exec('ALTER TABLE files ADD COLUMN small INTEGER NOT NULL DEFAULT 0')
     this.sql.exec('CREATE INDEX IF NOT EXISTS messages_due ON messages (due) WHERE due IS NOT NULL')
+    this.sql.exec('CREATE INDEX IF NOT EXISTS messages_pinned ON messages (pinned) WHERE pinned = 1')
   }
 
   rows(query, ...values) { return this.sql.exec(query, ...values).toArray() }
@@ -238,7 +242,9 @@ export class Couple extends DurableObject {
     const me = this.first('SELECT id FROM members WHERE token = ?', hash)?.id
     if (!me) throw new Refusal(401, 'not_member')
     if (method === 'POST' && first === 'sync') return json(await this.sync(me, await read(request)))
-    if (first === 'files' && UUID.test(second ?? '')) return method === 'PUT' ? json(await this.putFile(second, request)) : this.getFile(second)
+    if (first === 'files' && UUID.test(second ?? '')) return method === 'PUT' ? json(await (request.headers.has('X-Small') ? this.shrinkFile(second, request) : this.putFile(second, request))) : this.getFile(second)
+    if (method === 'GET' && first === 'old') return json({ keys: this.oldPhotos().slice(0, OLD.page) })
+    if (method === 'POST' && first === 'old') return json(this.keepOld(await read(request)))
     if (method === 'GET' && first === 'socket') return this.socket(request, me)
     if (method === 'GET' && first === 'usage') return json(this.usage())
     if (method === 'POST' && first === 'bark') return json(await this.setBark(me, await read(request)))
@@ -581,6 +587,45 @@ export class Couple extends DurableObject {
     return {}
   }
 
+  // MARK: 昔の写真を小さくする
+
+  /** 小さくしてよい写真。縮めるのはアプリで、ここは順番を決めるだけ */
+  oldPhotos() {
+    const kept = new Set(this.rows("SELECT data FROM messages WHERE pinned = 1 AND kind = 'image'").map(m => JSON.parse(m.data)?.key))
+    return this.rows(`SELECT key FROM files WHERE small = 0 AND used = 1 AND at < ? AND size > ? AND type IN ${OLD.types} ORDER BY at`, Date.now() - Number(this.env.OLD_AGE ?? OLD.age), OLD.size)
+      .map(f => f.key).filter(key => !kept.has(key))
+  }
+
+  /** 縮めても軽くならなかったもの。次からは選ばない */
+  keepOld({ key }) {
+    need(isText(key, 36))
+    if (this.oldPhotos().includes(key)) this.sql.exec('UPDATE files SET small = 1 WHERE key = ?', key)
+    return {}
+  }
+
+  /** 縮めた写真に置き換える。全部届いてから入れ替えるので、途中で切れても元の写真は残る */
+  async shrinkFile(key, request) {
+    const size = Number(request.headers.get('X-Size')), type = request.headers.get('Content-Type'), old = this.first('SELECT size, place FROM files WHERE key = ?', key)
+    if (!this.oldPhotos().includes(key) || !['image/jpeg', 'image/heic'].includes(type) || !Number.isInteger(size) || size <= 0 || size >= old.size) {
+      await request.body?.cancel()
+      throw new Refusal(409, 'not_old')
+    }
+    const data = new Uint8Array(await request.arrayBuffer())
+    need(data.length === size)
+    // 待っているあいだに、ピン留めされたり、もう一人の端末が先に済ませたりしていないか
+    if (!this.oldPhotos().includes(key)) throw new Refusal(409, 'not_old')
+    if (old.place === 'r2') await this.env.FILES.put(`${this.info.name}/${key}`, data)
+    const isDone = this.ctx.storage.transactionSync(() => {
+      if (!this.first('UPDATE files SET size = ?, type = ?, small = 1 WHERE key = ? AND small = 0 RETURNING key', size, type, key)) return false
+      if (old.place === 'r2') return true
+      this.sql.exec('DELETE FROM chunks WHERE key = ?', key)
+      for (let n = 0; n * CHUNK < size; n++) this.sql.exec('INSERT INTO chunks VALUES (?, ?, ?)', key, n, data.slice(n * CHUNK, (n + 1) * CHUNK))
+      return true
+    })
+    if (isDone) await this.registry.use(size - old.size)
+    return {}
+  }
+
   async getFile(key) {
     const file = this.first('SELECT * FROM files WHERE key = ?', key)
     if (!file) throw new Refusal(404, 'not_found')
@@ -873,13 +918,14 @@ async function route(request, env) {
 
   const [, name, token] = request.headers.get('Authorization')?.match(/^Bearer ([2-9A-HJ-NP-Z]{6})\.([0-9a-f]{64})$/) ?? []
   const isFile = first === 'files' && UUID.test(second ?? '') && ['GET', 'PUT'].includes(method)
-  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files', 'usage'].includes(first)) throw new Refusal(404, 'not_found')
+  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files', 'usage', 'old'].includes(first)) throw new Refusal(404, 'not_found')
   await limited(env.USE, token)
   const headers = new Headers({ 'X-Token': token })
   if (request.headers.get('Upgrade')) headers.set('Upgrade', request.headers.get('Upgrade'))
   if (isFile) {
     headers.set('Content-Type', request.headers.get('Content-Type') ?? 'application/octet-stream')
     headers.set('X-Size', request.headers.get('Content-Length') ?? '')
+    if (request.headers.has('X-Small')) headers.set('X-Small', '1')
   }
   return forward(name, isFile ? `files/${second}` : first, { method, headers, body: request.body })
 }

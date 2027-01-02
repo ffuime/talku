@@ -9,6 +9,9 @@ struct TalkRow: Identifiable, Equatable {
     var isMine = false
     /// 続けて送ったうちの、いちばん下
     var isLast = true
+    /// 自分の吹き出しが上や下に続くとき、そちらの角を小さくしてつなげる
+    var joinsTop = false
+    var joinsBottom = false
     var isRead = false
     /// 吹き出しの横に出す時刻。続きの途中では出さない
     var time: String?
@@ -46,7 +49,11 @@ struct TalkRow: Identifiable, Equatable {
         }
 
         func isTogether(_ a: Line, _ b: Line) -> Bool {
-            a.authorID == b.authorID && a.isScheduled == b.isScheduled && (a.isScheduled || calendar.isDate(a.sentAt, inSameDayAs: b.sentAt))
+            guard a.authorID == b.authorID, a.isScheduled == b.isScheduled else { return false }
+            if a.isScheduled { return true }
+            // 自分のものは、1分半以上空いたら、そこでひと区切り
+            if a.authorID == store.myID, b.sentAt.timeIntervalSince(a.sentAt) >= 90 { return false }
+            return calendar.isDate(a.sentAt, inSameDayAs: b.sentAt)
         }
         func isRead(_ line: Line) -> Bool { line.authorID == store.myID && line.isSent && line.seq <= partnerRead }
 
@@ -57,8 +64,13 @@ struct TalkRow: Identifiable, Equatable {
             let isMine = last.authorID == store.myID, time = last.sentAt.timeLabel
             rows[index].isMine = isMine
             rows[index].day = isNewDay ? first.sentAt.dayLabel : nil
-            rows[index].gap = isNewDay || previous.map { isTogether($0, first) } == true ? 3 : 14
+            let follows = previous.map { isTogether($0, first) } == true
+            rows[index].gap = isNewDay || follows ? 3 : previous?.authorID == first.authorID && previous?.isScheduled == first.isScheduled ? 9 : 14
             rows[index].isLast = next.map { !isTogether(last, $0) } ?? true
+            if isMine {
+                rows[index].joinsTop = follows && previous.map(BubbleView.holds) == true
+                rows[index].joinsBottom = !rows[index].isLast && next.map(BubbleView.holds) == true
+            }
             rows[index].isRead = isRead(last)
             // 同じ時刻が続くあいだは、最後にだけ出す。既読の境目では、途中でも出す
             let isHidden = !rows[index].isLast && next.map { $0.sentAt.timeLabel == time && (!$0.isSent || !isMine || isRead($0) == isRead(last)) } ?? false

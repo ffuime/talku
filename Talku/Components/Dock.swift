@@ -428,19 +428,20 @@ struct BarDrag: UIViewRepresentable {
 
 /// 中に置いて、自分が入っているスクロールを見つける
 struct ScrollFinder: UIViewRepresentable {
-    let dock: Dock
+    let talk: Talk
 
-    func makeUIView(context: Context) -> Finder { Finder(dock: dock) }
+    func makeUIView(context: Context) -> Finder { Finder(talk: talk) }
     func updateUIView(_ view: Finder, context: Context) {}
 
     final class Finder: UIView {
-        private let dock: Dock
+        private let talk: Talk
+        private var dock: Dock { talk.dock }
         private var size: NSKeyValueObservation?
         private var clock: CADisplayLink?
         private var until: CFTimeInterval = 0
 
-        init(dock: Dock) {
-            self.dock = dock
+        init(talk: Talk) {
+            self.talk = talk
             super.init(frame: .zero)
             isUserInteractionEnabled = false
         }
@@ -453,6 +454,7 @@ struct ScrollFinder: UIViewRepresentable {
             while let view = parent, !(view is UIScrollView) { parent = view.superview }
             guard let scroll = parent as? UIScrollView, window != nil else { return stop() }
             dock.scroll = scroll
+            talk.menu.attach(to: scroll)
             guard dock.isSettling, clock == nil else { return }
             size = scroll.observe(\.contentSize) { [weak self] _, _ in MainActor.assumeIsolated { self?.dock.settle() } }
             until = CACurrentMediaTime() + 1.2

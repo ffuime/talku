@@ -47,7 +47,6 @@ struct RootView: View {
     @State private var invited = ""
     @State private var isShowingDates = false
     @State private var note = NoteStage()
-    private let hold = HoldStage.shared
 
     var body: some View {
         Group {
@@ -57,9 +56,8 @@ struct RootView: View {
                         .ignoresSafeArea(.keyboard)
                         .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
                 }
-                .accessibilityHidden(note.isOpen || hold.item != nil)
+                .accessibilityHidden(note.isOpen)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
-                .overlay { if let item = hold.item { HoldOverlay(item: item).id(item.line.id) } }
             } else {
                 StartScreen(code: $invited)
             }

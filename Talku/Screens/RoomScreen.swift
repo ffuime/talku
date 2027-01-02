@@ -98,7 +98,7 @@ private struct RoomTalk: View {
                 talkRows(rows)
                     .padding(.top, 10)
                     .padding(.bottom, Dock.base + 6)
-                    .background(alignment: .bottom) { ScrollFinder(dock: talk.dock).frame(height: 1) }
+                    .background(alignment: .bottom) { ScrollFinder(talk: talk).frame(height: 1) }
                     .modifier(Lift(dock: talk.dock, addsBar: true))
             }
             .scrollPosition($position)

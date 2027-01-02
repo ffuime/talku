@@ -1,5 +1,5 @@
 // 動いているサーバーに対して、ひと通り確かめる。Barkの代わりも、ここで動かす
-//   npx wrangler dev --var BARK:http://127.0.0.1:8799 のあと node test.mjs
+//   npx wrangler dev --var BARK:http://127.0.0.1:8799 --var OLD_AGE:0 のあと node test.mjs
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
@@ -189,6 +189,31 @@ assert.deepEqual((await get(b.token, image)).data, { key, width: 4, height: 3 })
 assert.equal((await settle(1))[0].body, '写真を送信しました')
 await sync(a.token, 0, { t: 'unsend', id: image })
 assert.equal((await load(a.token, key)).status, 404)
+
+// 昔の写真は小さくできる(ここでは、古さの決まりを0日にしてある)。ピン留めしたもの、小さいもの、送っていないものは選ばれない
+const old = async token => (await call('GET', '/old', { token })).data.keys
+const shrink = (token, key, data) => fetch(`${server}/files/${key}`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'image/heic', 'X-Small': '1' }, body: data })
+const [big, pinnedBig, tiny, unsent, plain] = Array.from({ length: 5 }, () => randomUUID()), pinnedID = randomUUID(), bigID = randomUUID()
+for (const k of [big, pinnedBig, unsent, plain]) await put(a.token, k, bytes)
+await put(a.token, tiny, new Uint8Array(1000))
+const photoOf = (k, id = randomUUID()) => ({ t: 'send', id, room: main, kind: 'image', data: { key: k, width: 4, height: 3 } })
+await sync(a.token, 0, photoOf(big, bigID), photoOf(pinnedBig, pinnedID), photoOf(tiny), photoOf(plain))
+await sync(b.token, 0, { t: 'pin', id: pinnedID, value: true })
+await settle(4)
+await wait(20)
+assert.deepEqual((await old(a.token)).sort(), [big, plain].sort())
+assert.equal((await fetch(`${server}/old`)).status, 404)
+const before = (await call('GET', '/usage', { token: a.token })).data.files, less = bytes.slice(0, 1_600_000).reverse()
+assert.deepEqual([(await shrink(b.token, pinnedBig, less)).status, (await shrink(b.token, tiny, less.slice(0, 9))).status, (await shrink(b.token, big, bytes)).status], [409, 409, 409])
+assert.equal((await shrink(b.token, big, less)).status, 200)
+const small = await load(a.token, big)
+assert.deepEqual([small.headers.get('content-type'), Buffer.compare(Buffer.from(await small.arrayBuffer()), Buffer.from(less))], ['image/heic', 0])
+assert.equal(before - (await call('GET', '/usage', { token: a.token })).data.files, 2_400_000)
+assert.equal((await shrink(a.token, big, less.slice(0, 9))).status, 409)
+assert.equal((await call('POST', '/old', { token: a.token, body: { key: plain } })).status, 200)
+assert.deepEqual(await old(a.token), [])
+await sync(b.token, 0, { t: 'pin', id: pinnedID, value: false })
+assert.deepEqual(await old(a.token), [pinnedBig])
 
 // まとめて送った写真は、1つの通知で枚数が増える
 const group = randomUUID(), shots = [randomUUID(), randomUUID(), randomUUID()]

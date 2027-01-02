@@ -48,6 +48,8 @@ final class Talk {
     var preview: URL?
     /// 入力欄を持ち上げているもの
     let dock = Dock()
+    /// 吹き出しの長押し
+    let menu = BubbleMenu()
     private(set) var isStamping = false
     @ObservationIgnored private var draft = ""
     private var store: Store { Store.shared }

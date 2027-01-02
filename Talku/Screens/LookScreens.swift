@@ -79,7 +79,7 @@ struct FontScreen: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(font.title).font(sample(font, 18))
-                            Text("あのね、きょうも大好き 123").font(sample(font, 15)).foregroundStyle(.secondary)
+                            Text("“Talku” 2人だけの部屋。").font(sample(font, 15)).foregroundStyle(.secondary)
                         }
                         Spacer()
                         if look.font == font { QIcon(name: "check", size: 22).foregroundStyle(Color.brand) }

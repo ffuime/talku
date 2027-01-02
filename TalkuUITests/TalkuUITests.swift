@@ -305,6 +305,12 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["ピン留め"].waitForNonExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1)
         shot("64-jumped")
+        // 写真の長押し。絵文字の列は、メニューが出ているあいだも押せる
+        menu(app.buttons["photo"].firstMatch)
+        XCTAssertTrue(app.buttons["選択"].waitForExistence(timeout: 5))
+        shot("64-menu-photo")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5)).tap()
+        XCTAssertTrue(app.buttons["選択"].waitForNonExistence(timeout: 5))
         // リアクションを選ぶと、メニューも閉じる
         menu(text("ここ行きたい"))
         XCTAssertTrue(app.buttons["👍"].waitForExistence(timeout: 5))

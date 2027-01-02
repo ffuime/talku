@@ -5,101 +5,27 @@ struct MenuRow: Identifiable {
     let title: String
     let icon: String
     var isRed = false
-    /// 押すと、この中身に入れ替わる
+    /// 押すと開く、次の階層
     var children: [MenuRow] = []
     var run: () -> Void = {}
 
     var id: String { title }
 }
 
-/// 長押ししたメッセージ。画面のいちばん上に、吹き出しとメニューを重ねて出す
-@MainActor @Observable
-final class HoldStage {
-    static let shared = HoldStage()
-
-    struct Item {
-        let line: Line
-        let row: TalkRow
-        let talk: Talk
-        /// 押したときの、吹き出しの場所
-        let frame: CGRect
-        /// 押したときに、吹き出しが持ち上がっていた高さ
-        let lift: CGFloat
-    }
-
-    private(set) var item: Item?
-    /// 指を離さずに滑らせて選んでいるもの
-    private(set) var hot: String?
-    @ObservationIgnored fileprivate var targets: [String: (frame: CGRect, run: () -> Void)] = [:]
-    @ObservationIgnored private var start: CGPoint?
-    @ObservationIgnored private var isSliding = false
-
-    func open(_ line: Line, _ row: TalkRow, _ talk: Talk, _ frame: CGRect, at point: CGPoint) {
-        guard item == nil else { return }
-        Haptic.tap()
-        targets = [:]
-        hot = nil
-        start = point
-        isSliding = false
-        item = Item(line: line, row: row, talk: talk, frame: frame, lift: talk.dock.lift)
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        if talk.isStamping { talk.hideStickers() }
-    }
-
-    fileprivate func clear() { item = nil }
-
-    func slide(to point: CGPoint) {
-        guard item != nil, let start else { return }
-        if !isSliding, hypot(point.x - start.x, point.y - start.y) < 14 { return }
-        isSliding = true
-        let found = targets.first { $0.value.frame.contains(point) }?.key
-        guard found != hot else { return }
-        hot = found
-        if found != nil { Haptic.tick() }
-    }
-
-    func release() {
-        if let hot { targets[hot]?.run() }
-        hot = nil
-        start = nil
-    }
-}
-
-/// 部品が画面のどこにあるかを、いつでも測れるようにする目印
-private struct AnchorView: UIViewRepresentable {
-    @MainActor final class Box {
-        weak var view: UIView?
-        var frame: CGRect? { view.flatMap { $0.window == nil ? nil : $0.convert($0.bounds, to: nil) } }
-    }
-
-    let box: Box
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.isUserInteractionEnabled = false
-        box.view = view
-        return view
-    }
-
-    func updateUIView(_ view: UIView, context: Context) { box.view = view }
-}
-
-/// 長押しでメニューを出す。2回続けて押したときの動きも、ここで受け取る
+/// 吹き出しに、長押しと2回続けて押したときの動きを付ける
 struct Held: ViewModifier {
     let line: Line
     let row: TalkRow
     let talk: Talk
-    @State private var box = AnchorView.Box()
 
     func body(content: Content) -> some View {
         content
-            .modifier(Away(id: line.id))
-            .background(AnchorView(box: box))
+            .opacity(talk.menu.lifted == line.id ? 0 : 1)
+            .background(HeldMark(line: line, row: row, talk: talk))
             .gesture(TapGesture(count: 2).onEnded { twice() }, isEnabled: Prefs.now.doubleTap != .none && line.isSent)
-            .gesture(HoldGesture(isOn: talk.selection == nil) { point in
-                if let frame = box.frame { HoldStage.shared.open(line, row, talk, frame, at: point) }
-            })
-            .accessibilityAction(named: "メニュー") { if let frame = box.frame { HoldStage.shared.open(line, row, talk, frame, at: .zero) } }
+            .accessibilityActions {
+                ForEach(MenuItems(line: line, row: row, talk: talk).flat) { item in Button(item.title, action: item.run) }
+            }
     }
 
     private func twice() {
@@ -110,228 +36,339 @@ struct Held: ViewModifier {
         case .reply: talk.reply(to: line)
         }
     }
+}
 
-    /// 上に重ねて出しているあいだ、元の場所では隠しておく
-    private struct Away: ViewModifier {
-        let id: String
+/// 吹き出しの後ろに敷く、見えない目印。どこを長押ししたかを、ここから探す
+private struct HeldMark: UIViewRepresentable {
+    let line: Line
+    let row: TalkRow
+    let talk: Talk
 
-        func body(content: Content) -> some View {
-            let isAway = HoldStage.shared.item?.line.id == id
-            content.disabled(isAway).opacity(isAway ? 0 : 1)
+    final class Mark: UIView {
+        var held: HeldMark?
+    }
+
+    func makeUIView(context: Context) -> Mark {
+        let mark = Mark()
+        mark.isUserInteractionEnabled = false
+        mark.held = self
+        talk.menu.marks.add(mark)
+        return mark
+    }
+
+    func updateUIView(_ mark: Mark, context: Context) { mark.held = self }
+}
+
+// MARK: iOSのメニュー
+
+/// 吹き出しの長押し。メニューも、浮き上がる動きも、iOSのものをそのまま使う。
+/// リアクションの列だけは、iOSに付ける方法がない(iOS 27からは、Appleのアプリにしか許されていない)ので、浮いた吹き出しに重ねて出す
+@MainActor @Observable
+final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
+    /// 浮き上がっているメッセージ。元の場所では隠しておく
+    private(set) var lifted: String?
+    @ObservationIgnored fileprivate let marks = NSHashTable<HeldMark.Mark>.weakObjects()
+    @ObservationIgnored private var press: UIContextMenuInteraction?
+    @ObservationIgnored private weak var scroll: UIScrollView?
+    @ObservationIgnored private var item: Item?
+
+    /// 1回分の長押し
+    @MainActor private final class Item {
+        let held: HeldMark
+        /// 浮き上がらせる絵。リアクションを出す高さを、上に空けておく
+        let picture = UIView()
+        let space: CGFloat
+        let shape: Path
+        /// 吹き出しの場所(スクロールの中で)
+        var frame: CGRect
+        var bar: ReactionBar?
+        var isShown = false
+        /// メニューが閉じきってから行うこと
+        var next: (() -> Void)?
+
+        init(held: HeldMark, frame: CGRect, image: UIImage?) {
+            self.held = held
+            self.frame = frame
+            space = held.line.isSent ? ReactionBar.height + ReactionBar.gap : 0
+            let bounds = CGRect(x: 0, y: space, width: frame.width, height: frame.height)
+            switch held.line.kind {
+            case .image: shape = Path(roundedRect: bounds, cornerRadius: held.talk.spots.radius, style: .continuous)
+            case .sticker: shape = Path(bounds)
+            case .location: shape = Path(roundedRect: bounds, cornerRadius: 18, style: .continuous)
+            default: shape = BubbleView.shape(held.row).path(in: bounds)
+            }
+            picture.frame = CGRect(x: 0, y: 0, width: frame.width, height: frame.height + space)
+            let face = UIImageView(image: image)
+            face.frame = bounds
+            picture.addSubview(face)
         }
+    }
+
+    func attach(to scroll: UIScrollView) {
+        guard self.scroll !== scroll else { return }
+        if let press { press.view?.removeInteraction(press) }
+        let press = UIContextMenuInteraction(delegate: self)
+        scroll.addInteraction(press)
+        self.press = press
+        self.scroll = scroll
+    }
+
+    /// その場所にある吹き出し。横に送る写真の、はみ出して見えない所は数えない
+    private func mark(at point: CGPoint) -> HeldMark.Mark? {
+        guard let scroll else { return nil }
+        return marks.allObjects.first { mark in
+            guard mark.window != nil, mark.convert(mark.bounds, to: scroll).contains(point) else { return false }
+            var parent = mark.superview
+            while let view = parent, view !== scroll {
+                if view.clipsToBounds, !view.convert(view.bounds, to: scroll).contains(point) { return false }
+                parent = view.superview
+            }
+            return parent === scroll
+        }
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let scroll, let mark = mark(at: location), let held = mark.held, held.talk.selection == nil else { return nil }
+        let frame = mark.convert(mark.bounds, to: scroll)
+        let item = Item(held: held, frame: frame, image: Self.draw(held, frame.size, scroll.traitCollection))
+        self.item = item
+        return UIContextMenuConfiguration(identifier: held.line.id as NSString, previewProvider: nil) { _ in
+            MenuItems(line: held.line, row: held.row, talk: held.talk).menu { run in
+                // 閉じる動きと、画面が変わる動きが重ならないようにする
+                if item.isShown { item.next = run } else { run() }
+            }
+        }
+    }
+
+    /// 吹き出しを絵にする
+    private static func draw(_ held: HeldMark, _ size: CGSize, _ traits: UITraitCollection) -> UIImage? {
+        let line = held.line
+        let renderer = ImageRenderer(content: Group {
+            if line.kind == .image {
+                FileImage(key: line.data.key ?? "", maxPixel: held.talk.spots.pixel).scaledToFill().frame(width: size.width, height: size.height).background(Color.partnerBubble).clipped()
+            } else {
+                BubbleView(row: held.row, talk: held.talk)
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .tint(Color.primary)
+        .environment(\.colorScheme, traits.userInterfaceStyle == .dark ? .dark : .light)
+        .environment(\.locale, Locale(identifier: "ja_JP"))
+        .environment(\.font, Look.shared.font == .system ? nil : .ui(.body)))
+        renderer.scale = traits.displayScale
+        renderer.proposedSize = ProposedViewSize(size)
+        return renderer.uiImage
+    }
+
+    private func preview(_ item: Item) -> UITargetedPreview? {
+        guard let scroll, scroll.window != nil else { return nil }
+        let id = item.held.line.id
+        // 閉じるときは、いまの場所へ戻す。消えていたら、最後にあった場所へ
+        if let mark = marks.allObjects.first(where: { $0.held?.line.id == id && $0.window != nil && $0.isDescendant(of: scroll) }) {
+            item.frame.origin = mark.convert(mark.bounds, to: scroll).origin
+        }
+        let look = UIPreviewParameters(), path = UIBezierPath(cgPath: item.shape.cgPath)
+        look.backgroundColor = .clear
+        look.shadowPath = item.held.line.kind == .sticker ? UIBezierPath() : path
+        // 上に空けた分も、メニューの置き場所を決めるときに数えてもらう
+        let whole = UIBezierPath(cgPath: item.shape.cgPath)
+        if item.space > 0 { whole.append(UIBezierPath(rect: CGRect(x: 0, y: 0, width: item.frame.width, height: 0.2))) }
+        look.visiblePath = whole
+        let center = CGPoint(x: item.frame.midX, y: item.frame.midY - item.space / 2)
+        return UITargetedPreview(view: item.picture, parameters: look, target: UIPreviewTarget(container: scroll, center: center))
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { item.flatMap(preview) }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configuration: UIContextMenuConfiguration,
+                                dismissalPreviewForItemWithIdentifier identifier: any NSCopying) -> UITargetedPreview? { item.flatMap(preview) }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let item, let scroll else { return }
+        let held = item.held
+        item.isShown = true
+        withoutAnimation { lifted = held.line.id }
+        scroll.window?.endEditing(true)
+        held.talk.hideStickers()
+        guard held.line.isSent else { return }
+        let bar = ReactionBar(line: held.line, isMine: held.row.isMine, over: item.picture, space: item.space, screen: scroll.bounds.width, traits: scroll.traitCollection) { [weak interaction] run in
+            item.next = run
+            interaction?.dismissMenu()
+        } react: { held.talk.react(held.line, $0) } more: { held.talk.sheet = .emoji(held.line) }
+        item.bar = bar
+        bar.show(from: scroll, at: item.frame)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
+                                animator: (any UIContextMenuInteractionAnimating)?) {
+        guard let item, item.held.line.id as NSString == configuration.identifier as? NSString else { return }
+        let end = { [self] in
+            item.isShown = false
+            item.bar?.remove()
+            if self.item === item {
+                withoutAnimation { lifted = nil }
+                self.item = nil
+            }
+            item.next?()
+            item.next = nil
+        }
+        guard let animator else { return end() }
+        animator.addAnimations { item.bar?.fade() }
+        animator.addCompletion(end)
     }
 }
 
-private struct HoldGesture: UIGestureRecognizerRepresentable {
-    let isOn: Bool
-    let began: (CGPoint) -> Void
+// MARK: リアクション
 
-    init(isOn: Bool, began: @escaping (CGPoint) -> Void) {
-        self.isOn = isOn
-        self.began = began
+/// 浮いた吹き出しの上に出る、絵文字の列。吹き出しが動くあいだ、ついて動く
+@MainActor private final class ReactionBar: NSObject {
+    static let height: CGFloat = 56, gap: CGFloat = 10
+    private static let cell: CGFloat = 45
+
+    private let host: UIHostingController<Palette>
+    private let isMine: Bool
+    private let space: CGFloat
+    private weak var picture: UIView?
+    private var clock: CADisplayLink?
+    private var ticks = 0
+    private weak var scroll: UIScrollView?
+    private var home: CGRect = .zero
+
+    init(line: Line, isMine: Bool, over picture: UIView, space: CGFloat, screen: CGFloat, traits: UITraitCollection, close: @escaping (@escaping () -> Void) -> Void,
+         react: @escaping (String) -> Void, more: @escaping () -> Void) {
+        self.isMine = isMine
+        self.picture = picture
+        self.space = space
+        let width = screen - 20
+        let count = CGFloat(Prefs.now.quick.count + 1), cell = min(Self.cell, (width - 16) / count)
+        host = UIHostingController(rootView: Palette(chosen: line.reactions[Store.shared.myID], cell: cell, height: Self.height) { emoji in close { react(emoji) } } more: { close(more) })
+        super.init()
+        host.safeAreaRegions = []
+        host.overrideUserInterfaceStyle = traits.userInterfaceStyle
+        host.view.backgroundColor = .clear
+        host.view.bounds = CGRect(x: 0, y: 0, width: cell * count + 16, height: Self.height)
+        host.view.layer.anchorPoint = CGPoint(x: isMine ? 1 : 0, y: 1)
     }
 
-    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
-        /// 写真などのボタンの上でも受け取る。スクロールとは同時に動かさない
-        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UIPanGestureRecognizer) }
+    /// frame は、スクロールの中での吹き出しの場所
+    func show(from scroll: UIScrollView, at frame: CGRect) {
+        self.scroll = scroll
+        home = frame
+        host.view.alpha = 0
+        host.view.transform = CGAffineTransform(scaleX: 0.35, y: 0.35)
+        let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.add(to: .main, forMode: .common)
+        self.clock = clock
     }
 
-    func makeCoordinator(converter: CoordinateSpaceConverter) -> Coordinator { Coordinator() }
+    @objc private func tick() {
+        ticks += 1
+        guard let picture, let view = host.view else { return remove() }
+        // 浮いた絵が画面に載るまで待つ。載らなければ、元の場所に合わせる
+        let isLifted = picture.window != nil
+        guard let window = picture.window ?? scroll?.window, isLifted || ticks > 6 else { return }
+        let isNew = view.window == nil
+        if view.superview !== window || window.subviews.last !== view { window.addSubview(view) }
 
-    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
-        let press = UILongPressGestureRecognizer()
-        press.minimumPressDuration = 0.34
-        press.delegate = context.coordinator
-        press.isEnabled = isOn
-        return press
-    }
-
-    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) { if press.isEnabled != isOn { press.isEnabled = isOn } }
-
-    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
-        let point = press.location(in: nil)
-        switch press.state {
-        case .began: began(point)
-        case .changed: HoldStage.shared.slide(to: point)
-        case .ended, .cancelled: HoldStage.shared.release()
-        default: break
+        var bubble: CGRect
+        if isLifted {
+            let layer = picture.layer.presentation() ?? picture.layer, base = window.layer.presentation() ?? window.layer
+            bubble = layer.convert(picture.bounds, to: base)
+            let top = space * bubble.height / max(1, picture.bounds.height)
+            bubble.origin.y += top
+            bubble.size.height -= top
+        } else {
+            bubble = scroll?.convert(home, to: window) ?? .zero
         }
+        let size = view.bounds.size, edge: CGFloat = 10
+        let left = min(max(edge, isMine ? bubble.maxX - size.width : bubble.minX), window.bounds.width - size.width - edge)
+        let bottom = max(window.safeAreaInsets.top + size.height, bubble.minY - Self.gap)
+        view.center = CGPoint(x: isMine ? left + size.width : left, y: bottom)
+        if isNew {
+            UIView.animate(springDuration: 0.38, bounce: 0.26) {
+                view.alpha = 1
+                view.transform = .identity
+            }
+        }
+    }
+
+    func fade() {
+        host.view.isUserInteractionEnabled = false
+        host.view.alpha = 0
+        host.view.transform = CGAffineTransform(scaleX: 0.5, y: 0.5)
+    }
+
+    func remove() {
+        clock?.invalidate()
+        clock = nil
+        host.view.removeFromSuperview()
     }
 }
 
-// MARK: 重ねて出す画面
-
-struct HoldOverlay: View {
-    private static let rowHeight: CGFloat = 46, menuWidth: CGFloat = 252, paletteHeight: CGFloat = 56, gap: CGFloat = 10
-
-    let item: HoldStage.Item
-
-    private let stage = HoldStage.shared
-    private let store = Store.shared
-    @Environment(\.colorScheme) private var scheme
+private struct Palette: View {
+    /// 自分が付けているもの
+    let chosen: String?
+    let cell: CGFloat
+    let height: CGFloat
+    let react: (String) -> Void
+    let more: () -> Void
     @State private var isOpen = false
-    @State private var isClosing = false
-    @State private var branch: MenuRow?
-
-    private var line: Line { item.line }
-    private var talk: Talk { item.talk }
-    private var isMine: Bool { item.row.isMine }
 
     var body: some View {
-        GeometryReader { geo in
-            let edge = geo.safeAreaInsets, width = geo.size.width + edge.leading + edge.trailing
-            let place = place(top: edge.top + 6, bottom: edge.top + geo.size.height - 4)
-            let home = item.frame.offsetBy(dx: 0, dy: isClosing ? item.lift - talk.dock.lift : 0)
-            ZStack(alignment: .topLeading) {
-                Color.black.opacity(isOpen ? scheme == .dark ? 0.66 : 0.5 : 0)
-                    .onTapGesture { close() }
-                    .accessibilityLabel("メニューを閉じる")
-                    .accessibilityAddTraits(.isButton)
-                bubble
-                    .frame(width: item.frame.width, height: item.frame.height)
-                    .scaleEffect(isOpen ? place.scale : 1, anchor: isMine ? .topTrailing : .topLeading)
-                    .offset(x: item.frame.minX, y: isOpen ? place.y : home.minY)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                if line.isSent {
-                    palette
-                        .scaleEffect(isOpen ? 1 : 0.35, anchor: isMine ? .bottomTrailing : .bottomLeading)
-                        .opacity(isOpen ? 1 : 0)
-                        .offset(x: side(paletteWidth, width), y: (isOpen ? place.y : home.minY) - Self.paletteHeight - Self.gap)
-                }
-                menu
-                    .scaleEffect(isOpen ? 1 : 0.35, anchor: isMine ? .topTrailing : .topLeading)
-                    .opacity(isOpen ? 1 : 0)
-                    .offset(x: side(Self.menuWidth, width), y: (isOpen ? place.y + item.frame.height * place.scale : home.maxY) + Self.gap)
-            }
-            .ignoresSafeArea()
-        }
-        .ignoresSafeArea(.keyboard)
-        .onAppear { withAnimation(.spring(duration: 0.36, bounce: 0.24)) { isOpen = true } }
-        .accessibilityAddTraits(.isModal)
-    }
-
-    /// 上の絵文字と下のメニューが画面に収まる場所。長い吹き出しは縮める
-    private func place(top: CGFloat, bottom: CGFloat) -> (y: CGFloat, scale: CGFloat) {
-        let above = top + (line.isSent ? Self.paletteHeight + Self.gap : 0), below = bottom - Self.gap - height(sections), tall = item.frame.height
-        let scale = max(0.2, min(1, (below - above) / max(1, tall)))
-        return (max(above, min(item.frame.minY, below - tall * scale)), scale)
-    }
-
-    /// 吹き出しの側にそろえる
-    private func side(_ width: CGFloat, _ screen: CGFloat) -> CGFloat {
-        min(max(10, isMine ? item.frame.maxX - width : item.frame.minX), screen - width - 10)
-    }
-
-    private func close(then next: (() -> Void)? = nil) {
-        guard !isClosing else { return }
-        isClosing = true
-        withAnimation(.spring(duration: 0.26, bounce: 0.08)) { isOpen = false } completion: {
-            withoutAnimation { stage.clear() }
-            next?()
-        }
-    }
-
-    @ViewBuilder private var bubble: some View {
-        if line.kind == .image {
-            FileImage(key: line.data.key ?? "", maxPixel: talk.spots.pixel)
-                .scaledToFill()
-                .frame(width: item.frame.width, height: item.frame.height)
-                .background(Color.partnerBubble)
-                .clipShape(.rect(cornerRadius: talk.spots.radius))
-        } else {
-            BubbleView(row: item.row, talk: talk)
-        }
-    }
-
-    // MARK: 絵文字
-
-    private var paletteWidth: CGFloat { CGFloat(Prefs.now.quick.count + 1) * 45 + 16 }
-
-    private var palette: some View {
-        let mine = line.reactions[store.myID]
-        return HStack(spacing: 0) {
+        HStack(spacing: 0) {
             ForEach(Array(Prefs.now.quick.enumerated()), id: \.offset) { index, emoji in
-                target("emoji \(index)", emoji) { close { talk.react(line, emoji) } } label: { isHot in
+                Button { react(emoji) } label: {
                     Text(emoji)
                         .font(.system(size: 29))
-                        .scaleEffect(isHot ? 1.3 : 1)
-                        .frame(width: 45, height: Self.paletteHeight)
-                        .background { if mine == emoji { Circle().fill(Color.primary.opacity(0.16)).frame(width: 43, height: 43) } }
+                        .frame(width: cell, height: height)
+                        .background { if chosen == emoji { Circle().fill(Color.primary.opacity(0.16)).frame(width: cell - 2, height: cell - 2) } }
+                        .contentShape(.rect)
                 }
                 .scaleEffect(isOpen ? 1 : 0.4)
-                .animation(isOpen ? .spring(duration: 0.4, bounce: 0.45).delay(0.03 + Double(index) * 0.022) : .default, value: isOpen)
+                .animation(.spring(duration: 0.4, bounce: 0.45).delay(0.03 + Double(index) * 0.022), value: isOpen)
+                .accessibilityLabel(emoji)
             }
-            target("emoji more", "ほかの絵文字") { close { talk.sheet = .emoji(line) } } label: { isHot in
-                DashedSmile().scaleEffect(isHot ? 1.2 : 1).frame(width: 45, height: Self.paletteHeight)
-            }
+            Button(action: more) { DashedSmile().frame(width: cell, height: height).contentShape(.rect) }.accessibilityLabel("ほかの絵文字")
         }
+        .buttonStyle(.plain)
         .padding(.horizontal, 8)
         .glassEffect(.regular, in: .capsule)
+        .onAppear { isOpen = true }
+    }
+}
+
+// MARK: 中身
+
+@MainActor private struct MenuItems {
+    let line: Line
+    let row: TalkRow
+    let talk: Talk
+    private let store = Store.shared
+
+    init(line: Line, row: TalkRow, talk: Talk) {
+        self.line = line
+        self.row = row
+        self.talk = talk
     }
 
-    /// 指を滑らせて離しても、押しても選べるもの
-    private func target<Label: View>(_ id: String, _ title: String, run: @escaping () -> Void, @ViewBuilder label: (Bool) -> Label) -> some View {
-        let isHot = stage.hot == id
-        return Button(action: run) { label(isHot).contentShape(.rect) }
-            .buttonStyle(.plain)
-            .animation(.snappy(duration: 0.15), value: isHot)
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.targets[id] = ($0, run) }
-            .onDisappear { stage.targets[id] = nil }
-            .accessibilityLabel(title)
-    }
-
-    // MARK: メニュー
-
-    private func height(_ sections: [[MenuRow]]) -> CGFloat {
-        CGFloat(sections.reduce(0) { $0 + $1.count }) * Self.rowHeight + CGFloat(max(0, sections.count - 1)) * 13 + 14
-    }
-
-    private var menu: some View {
-        VStack(spacing: 0) {
-            if let branch {
-                row(MenuRow(title: branch.title, icon: "chevron-left") { withAnimation(.snappy(duration: 0.25)) { self.branch = nil } }, stays: true)
-                divider
-                ForEach(branch.children) { row($0) }
-            } else {
-                let sections = sections
-                ForEach(sections.indices, id: \.self) { index in
-                    if index > 0 { divider }
-                    ForEach(sections[index]) { row($0) }
-                }
-            }
-        }
-        .padding(.vertical, 7)
-        .frame(width: Self.menuWidth)
-        .clipShape(.rect(cornerRadius: 28))
-        .glassEffect(.regular, in: .rect(cornerRadius: 28))
-    }
-
-    private var divider: some View { Divider().padding(.horizontal, 20).padding(.vertical, 6).frame(height: 13) }
-
-    private func row(_ row: MenuRow, stays: Bool = false) -> some View {
-        target(row.title, row.title) {
-            if stays { row.run() } else if row.children.isEmpty { close(then: row.run) } else { withAnimation(.snappy(duration: 0.25)) { branch = row } }
-        } label: { isHot in
-            HStack(spacing: 15) {
-                QIcon(name: row.icon, size: 23)
-                Text(row.title).font(.ui(.body)).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer(minLength: 0)
-                if !row.children.isEmpty { QIcon(name: "chevron-right", size: 18).foregroundStyle(.secondary) }
-            }
-            .foregroundStyle(row.isRed ? Color.red : Color.primary)
-            .padding(.horizontal, 20)
-            .frame(height: Self.rowHeight)
-            .background { if isHot { RoundedRectangle(cornerRadius: 16).fill(Color.primary.opacity(0.12)).padding(.horizontal, 8) } }
-        }
-    }
-
-    // MARK: 中身
-
+    private var isMine: Bool { row.isMine }
     private var sections: [[MenuRow]] { line.isScheduled ? scheduled : line.isSent ? sent : [copy + [unsend]] }
+    /// 階層をなくして並べたもの。VoiceOverで使う
+    var flat: [MenuRow] { sections.flatMap { $0 }.flatMap { $0.children.isEmpty ? [$0] : $0.children } }
+
+    func menu(_ pick: @escaping (@escaping () -> Void) -> Void) -> UIMenu {
+        func element(_ row: MenuRow) -> UIMenuElement {
+            let image = UIImage(named: "q-\(row.icon)")
+            if !row.children.isEmpty { return UIMenu(title: row.title, image: image, children: row.children.map(element)) }
+            return UIAction(title: row.title, image: image, attributes: row.isRed ? .destructive : []) { _ in pick(row.run) }
+        }
+        return UIMenu(children: sections.map { UIMenu(options: .displayInline, children: $0.map(element)) })
+    }
 
     private var sent: [[MenuRow]] {
-        let hasTree = item.row.trees.contains(line.id)
+        let hasTree = row.trees.contains(line.id)
         var main: [MenuRow] = []
         // 返信するだけなら、階層にしない
         if isMine, !hasTree {
@@ -348,9 +385,9 @@ struct HoldOverlay: View {
         if isMine, line.kind == .text { main.append(edit) }
         main.append(MenuRow(title: line.isPinned ? "ピン留めを外す" : "ピン留め", icon: line.isPinned ? "pin-off" : "pin") { talk.setPinned(line, !line.isPinned) })
         main += copy
-        main.append(MenuRow(title: "選択", icon: "cursor") { withAnimation { talk.selection = Set(item.row.lines.map(\.id)) } })
+        main.append(MenuRow(title: "選択", icon: "cursor") { withAnimation { talk.selection = Set(row.lines.map(\.id)) } })
         var red = [MenuRow(title: "自分の画面から削除", icon: "trash", isRed: true) { talk.hide([line.id]) }]
-        if item.row.unsendable.contains(line.id) { red.append(unsend) }
+        if row.unsendable.contains(line.id) { red.append(unsend) }
         return [main, red]
     }
 

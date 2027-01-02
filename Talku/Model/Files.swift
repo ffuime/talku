@@ -1,6 +1,7 @@
 import CoreImage
 import ImageIO
 import UIKit
+import UniformTypeIdentifiers
 import Vision
 
 /// 写真やファイルの置き場所。送り終わるまでは消えない所に、そのあとはいつでも取り直せるのでキャッシュに置く
@@ -76,13 +77,54 @@ import Vision
         return image
     }
 
-    /// 送る前に、設定した細かさのJPEGへ縮める。位置情報などの付加情報も落ちる
+    /// 送る前に、設定した細かさへ縮める。位置情報などの付加情報も落ちる
     nonisolated static func photo(_ data: Data, _ quality: Prefs.Quality) async -> (data: Data, size: CGSize)? {
         await Task.detached(priority: .userInitiated) { () -> (data: Data, size: CGSize)? in
             guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, quality.pixel),
-                  let jpeg = UIImage(cgImage: image).jpegData(compressionQuality: quality.jpeg) else { return nil }
-            return (jpeg, CGSize(width: image.width, height: image.height))
+                  let small = encode(image, quality.detail) else { return nil }
+            return (small, CGSize(width: image.width, height: image.height))
         }.value
+    }
+
+    /// HEICは、同じ見た目のJPEGの半分くらいで済む。作れない端末では、JPEGにする
+    nonisolated private static func encode(_ image: CGImage, _ detail: CGFloat) -> Data? {
+        let data = NSMutableData()
+        if let out = CGImageDestinationCreateWithData(data, UTType.heic.identifier as CFString, 1, nil) {
+            CGImageDestinationAddImage(out, image, [kCGImageDestinationLossyCompressionQuality: detail] as CFDictionary)
+            if CGImageDestinationFinalize(out), size(of: data as Data) != nil { return data as Data }
+        }
+        return UIImage(cgImage: image).jpegData(compressionQuality: min(0.9, detail + 0.14))
+    }
+
+    /// 写真として読めるときだけ、その大きさを返す
+    nonisolated private static func size(of data: Data) -> CGSize? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let about = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = about[kCGImagePropertyPixelWidth] as? CGFloat, let height = about[kCGImagePropertyPixelHeight] as? CGFloat, width > 0, height > 0 else { return nil }
+        return CGSize(width: width, height: height)
+    }
+
+    /// サーバーに伝える、写真の種類
+    nonisolated static func photoType(_ data: Data) -> String { data.dropFirst(4).prefix(4).elementsEqual("ftyp".utf8) ? "image/heic" : "image/jpeg" }
+
+    // MARK: 昔の写真
+
+    /// 昔の写真を小さくしたもの。軽くならないなら nil
+    nonisolated static func shrunk(_ data: Data) async -> Data? {
+        await Task.detached(priority: .utility) { () -> Data? in
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil), let image = shrink(source, 1280), let small = encode(image, 0.5),
+                  size(of: small) != nil, small.count < data.count * 8 / 10 else { return nil }
+            return small
+        }.value
+    }
+
+    /// この端末に残っているもの
+    static func kept(_ key: String) -> Data? { try? Data(contentsOf: cacheFolder.appending(path: key)) }
+
+    /// 残っていれば、小さくしたものに置き換える
+    static func replace(_ key: String, _ data: Data) {
+        let url = cacheFolder.appending(path: key)
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { try? data.write(to: url, options: .atomic) }
     }
 
     /// 背景を抜き、余白を落として、正方形に収める。もともと透けている画像は、そのまま使う

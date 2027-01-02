@@ -37,6 +37,8 @@ final class Store {
     @ObservationIgnored private var socket: URLSessionWebSocketTask?
     @ObservationIgnored private var viewing: String?
     @ObservationIgnored private var uploading: Task<Void, Never>?
+    @ObservationIgnored private var shrinking: Task<Void, Never>?
+    @ObservationIgnored private var lastShrink = Date.distantPast
     /// いま送っている途中の操作
     @ObservationIgnored private var inFlight: Set<String> = []
 
@@ -149,6 +151,8 @@ final class Store {
 
     private func close() {
         disconnect()
+        shrinking?.cancel()
+        lastShrink = .distantPast
         account = nil
         if file != nil { Account.save(nil) }
         wipe()
@@ -479,6 +483,7 @@ final class Store {
             while try await exchange() {}
             if problem != nil { problem = nil }
             upload()
+            shrinkOld()
         } catch Problem.notMember {
             guard isOn else { return }
             close()
@@ -540,7 +545,7 @@ final class Store {
             var isSent = false
             while let op = state.outbox.first(where: { $0.upload != nil }), let key = op.upload {
                 do {
-                    try await put(key, type: op.kind == MessageKind.image.rawValue ? "image/jpeg" : op.t == "sticker" ? "image/png" : "application/octet-stream")
+                    try await put(key, isPhoto: op.kind == MessageKind.image.rawValue, type: op.t == "sticker" ? "image/png" : "application/octet-stream")
                     if let index = state.outbox.firstIndex(where: { $0.op == op.op }) { state.outbox[index].upload = nil }
                     Files.settle(key)
                     isSent = true
@@ -563,12 +568,12 @@ final class Store {
         }
     }
 
-    private func put(_ key: String, type: String) async throws {
+    private func put(_ key: String, isPhoto: Bool, type: String) async throws {
         guard let account, let data = Files.pending(key) else { throw Problem.refused("ファイルが見つかりませんでした。") }
         guard data.count <= Files.limit else { throw Problem.refused("30MBより大きいファイルは送れません。") }
         var request = URLRequest(url: base.appending(path: "files/\(key)"), timeoutInterval: 300)
         request.httpMethod = "PUT"
-        request.setValue(type, forHTTPHeaderField: "Content-Type")
+        request.setValue(isPhoto ? Files.photoType(data) : type, forHTTPHeaderField: "Content-Type")
         request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
         let (_, response) = try await URLSession.shared.upload(for: request, from: data)
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
@@ -576,6 +581,46 @@ final class Store {
         case 413: throw Problem.refused("30MBより大きいファイルは送れません。")
         case 507: throw Problem.refused("保存場所がいっぱいで、ファイルを送れませんでした。")
         default: throw Problem.other("ファイルを送れませんでした。")
+        }
+    }
+
+    /// 半年より前の写真を、少しずつ小さくして置き換える。どれを縮めるかはサーバーが決める。
+    /// 通信の量が気になるとき(モバイル通信や省データ)は行わない
+    private func shrinkOld() {
+        guard shrinking == nil, !isOffline, Date().timeIntervalSince(lastShrink) > 3600 else { return }
+        lastShrink = Date()
+        shrinking = Task(priority: .utility) {
+            defer { shrinking = nil }
+            struct Old: Decodable { let keys: [String] }
+            struct Keep: Encodable { let key: String }
+            func send(_ method: String, _ path: String, _ body: Data? = nil, type: String = "application/json", isSmall: Bool = false) async -> Data? {
+                guard let account, !Task.isCancelled else { return nil }
+                var request = URLRequest(url: base.appending(path: path), timeoutInterval: 120)
+                request.httpMethod = method
+                request.allowsExpensiveNetworkAccess = false
+                request.allowsConstrainedNetworkAccess = false
+                request.setValue(type, forHTTPHeaderField: "Content-Type")
+                request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
+                if isSmall { request.setValue("1", forHTTPHeaderField: "X-Small") }
+                request.httpBody = body
+                guard let (data, response) = try? await URLSession.shared.data(for: request), (response as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+                return data
+            }
+            // 一度にたくさんは行わない
+            for _ in 0..<5 {
+                guard let reply = await send("GET", "old"), let keys = (try? JSONDecoder().decode(Old.self, from: reply))?.keys, !keys.isEmpty else { return }
+                for key in keys {
+                    var found = Files.kept(key)
+                    if found == nil { found = await send("GET", "files/\(key)") }
+                    guard let found else { return }
+                    if let small = await Files.shrunk(found) {
+                        guard await send("PUT", "files/\(key)", small, type: Files.photoType(small), isSmall: true) != nil else { return }
+                        Files.replace(key, small)
+                    } else {
+                        guard await send("POST", "old", try? JSONEncoder().encode(Keep(key: key))) != nil else { return }
+                    }
+                }
+            }
         }
     }
 
