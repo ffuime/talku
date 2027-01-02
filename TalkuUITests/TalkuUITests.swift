@@ -543,7 +543,19 @@ final class TalkuUITests: XCTestCase {
         // 「https://」がなくても、リンクになる
         XCTAssertTrue(app.descendants(matching: .any)["link-card"].firstMatch.waitForExistence(timeout: 5))
         shot("c0-link-icon")
+        // キーボードを出したまま戻っても、タブバーは元の場所にある
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertGreaterThan(app.buttons["アルバム"].frame.minY, app.frame.height - 120)
+        shot("c0-back-home")
+        // 指で途中まで戻すと、ルームの下にタブバーが見える
+        row("ちょいメモ").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.4))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)), withVelocity: .slow, thenHoldForDuration: 0.3)
         XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
 
         app.buttons["検索"].firstMatch.tap()

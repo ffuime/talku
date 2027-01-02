@@ -57,19 +57,22 @@ struct RootView: View {
         Group {
             if store.isOn {
                 NavigationStack(path: $path) {
-                    TabView(selection: $place) {
-                        Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
-                            page {
-                                HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
-                                    .ignoresSafeArea(.keyboard)
+                    Island {
+                        TabView(selection: $place) {
+                            Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
+                                page {
+                                    HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
+                                        .ignoresSafeArea(.keyboard)
+                                }
                             }
+                            Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { page { AlbumScreen() } }
+                            Tab("検索", image: "q-search", value: Place.search, role: .search) { page { SearchScreen() } }
                         }
-                        Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { page { AlbumScreen() } }
-                        Tab("検索", image: "q-search", value: Place.search, role: .search) { page { SearchScreen() } }
+                        .tabViewSearchActivation(.searchTabSelection)
+                        // 選んでいるタブだけテーマの色。中のツールバーは、page で黒に戻す
+                        .tint(Color.brand)
                     }
-                    .tabViewSearchActivation(.searchTabSelection)
-                    // 選んでいるタブだけテーマの色。中のツールバーは、page で黒に戻す
-                    .tint(Color.brand)
+                    .ignoresSafeArea()
                     // ツールバーは、タブごとの画面が自分で持つ
                     .toolbarVisibility(.hidden, for: .navigationBar)
                     .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
