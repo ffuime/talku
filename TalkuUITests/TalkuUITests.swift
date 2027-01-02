@@ -242,8 +242,8 @@ final class TalkuUITests: XCTestCase {
         shot("a8-room")
     }
 
-    /// 混んだMacでは、メニューが出るまで1.7秒かかることがある。先に離すと、ただのタップになる
-    private func menu(_ element: XCUIElement) { element.press(forDuration: 2) }
+    /// 混んだMacでは、メニューが出るまで3秒近くかかることがある。先に離すと、ただのタップになる
+    private func menu(_ element: XCUIElement) { element.press(forDuration: 3.5) }
 
     /// 吹き出しのメニューが入力欄のそばに出ても、選べる
     func testLowMenu() {

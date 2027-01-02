@@ -18,8 +18,8 @@ import SwiftUI
         }
         precondition(BarkScreen.key(from: "https://example.com/") == nil)
         let noon = Days.date("2027-01-01")!
-        precondition(Days.milestones(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["11ヶ月", "1周年", "1年1ヶ月", "400日目"])
-        precondition(Days.milestones(from: Days.date("2026-12-31")!, after: noon).last?.title == "1周年")
+        precondition(Days.coming(from: Days.date("2026-02-14")!, after: noon).map(\.title) == ["11ヶ月", "1周年", "1年1ヶ月", "400日目"])
+        precondition(Days.coming(from: Days.date("2026-12-31")!, after: noon).last?.title == "1周年")
         precondition(Days.passed(from: Days.date("2026-02-14")!, to: noon) == "10ヶ月と18日")
 
         let container = try! ModelContainer(for: Room.self, Message.self, configurations: ModelConfiguration(isStoredInMemoryOnly: true))
