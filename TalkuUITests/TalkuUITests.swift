@@ -536,7 +536,7 @@ final class TalkuUITests: XCTestCase {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
         let field = app.descendants(matching: .any)["message-text"].firstMatch
-        // ルームの中では、タブバーを出さない
+        // ルームは、タブバーの上に重なる
         row("ちょいメモ").tap()
         XCTAssertTrue(field.waitForExistence(timeout: 8))
         XCTAssertTrue(app.buttons["アルバム"].waitForNonExistence(timeout: 5))

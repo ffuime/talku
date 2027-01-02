@@ -40,14 +40,15 @@ struct TalkuApp: App {
     }
 }
 
+/// ルームの重なりを TabView の外側に置く。ルームがタブバーごと上に重なり、タブバーは下の画面に残る
 struct RootView: View {
     private let store = Store.shared
     @Environment(\.scenePhase) private var phase
     private enum Place: Hashable { case home, album, search }
 
     @State private var place = Place.home
-    /// タブごとに、重ねて開いているルーム
-    @State private var paths: [Place: [String]] = [:]
+    /// 重ねて開いているルーム
+    @State private var path: [String] = []
     @State private var invited = ""
     @State private var isShowingDates = false
     @State private var note = NoteStage()
@@ -55,19 +56,24 @@ struct RootView: View {
     var body: some View {
         Group {
             if store.isOn {
-                TabView(selection: $place) {
-                    Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
-                        stack(.home) {
-                            HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
-                                .ignoresSafeArea(.keyboard)
+                NavigationStack(path: $path) {
+                    TabView(selection: $place) {
+                        Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
+                            page {
+                                HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
+                                    .ignoresSafeArea(.keyboard)
+                            }
                         }
+                        Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { page { AlbumScreen() } }
+                        Tab("検索", image: "q-search", value: Place.search, role: .search) { page { SearchScreen() } }
                     }
-                    Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { stack(.album) { AlbumScreen() } }
-                    Tab("検索", image: "q-search", value: Place.search, role: .search) { stack(.search) { SearchScreen() } }
+                    .tabViewSearchActivation(.searchTabSelection)
+                    // 選んでいるタブだけテーマの色。中のツールバーは、page で黒に戻す
+                    .tint(Color.brand)
+                    // ツールバーは、タブごとの画面が自分で持つ
+                    .toolbarVisibility(.hidden, for: .navigationBar)
+                    .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
                 }
-                .tabViewSearchActivation(.searchTabSelection)
-                // 選んでいるタブだけテーマの色。中のツールバーは、stack で黒に戻す
-                .tint(Color.brand)
                 .accessibilityHidden(note.isOpen)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
             } else {
@@ -108,21 +114,12 @@ struct RootView: View {
         }
     }
 
-    private func stack(_ place: Place, @ViewBuilder content: () -> some View) -> some View {
-        NavigationStack(path: Binding { paths[place] ?? [] } set: { paths[place] = $0 }) {
-            content().navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
-        }
-        .tint(Color.primary)
-    }
-
-    /// いま見えているタブの、重なり
-    private var path: [String] {
-        get { paths[place] ?? [] }
-        nonmutating set { paths[place] = newValue }
+    private func page(@ViewBuilder content: () -> some View) -> some View {
+        NavigationStack { content() }.tint(Color.primary)
     }
 
     private func goHome() {
-        paths = [:]
+        path = []
         place = .home
     }
 
@@ -159,7 +156,7 @@ struct RootView: View {
 
     private func leave() {
         store.disconnect()
-        paths = paths.filter { !$1.contains { store.room($0)?.isLocked == true } }
+        if path.contains(where: { store.room($0)?.isLocked == true }) { path = [] }
         Guard.shared.closeAll()
         // 送りかけのものを、止められる前に送り切る
         let task = UIApplication.shared.beginBackgroundTask()
@@ -179,7 +176,7 @@ private struct RoomDestination: View {
 
     var body: some View {
         if let room = rooms.first {
-            RoomScreen(room: room).toolbarVisibility(.hidden, for: .tabBar)
+            RoomScreen(room: room)
         } else {
             Color.clear.onAppear { dismiss() }
         }
