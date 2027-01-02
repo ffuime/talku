@@ -94,11 +94,12 @@ jobs:
             -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
             $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
             | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash'
-      - name: 失敗したときの記録
-        if: failure()
+      - name: 記録
+        if: always()
         run: |
           xcrun simctl spawn "$UDID" log show --last 8m --style compact \
             --predicate 'process == "Talku" OR process == "TalkuWidgets" OR eventMessage CONTAINS "EndStatusIntent"' | tail -n 4000 > shots/app.log || true
+          xcrun simctl spawn "$UDID" log show --last 40m --style compact --predicate 'subsystem == "talku"' > shots/menu.log || true
           cp ~/Library/Logs/DiagnosticReports/Talku* shots/ 2>/dev/null || true
       - uses: actions/upload-artifact@v7
         if: always()
