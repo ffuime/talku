@@ -64,7 +64,7 @@ struct StickerPanel: View {
         let shown = shown
         let _ = Logger(subsystem: "talku", category: "sticker").notice("panel \(tab, privacy: .public) \(prefs.values.likedStickers.count)")
         VStack(spacing: 0) {
-            tabs
+            tabs.onAppear { Spy.shared.start() }
             ScrollView {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 6) {
                     if tab == Self.mine { addButton }
@@ -180,20 +180,28 @@ struct StickerPanel: View {
         .accessibilityLabel("スタンプを追加")
     }
 
-    private func cell(_ item: Item) -> some View {
-        Button { send(item) } label: {
-            Group {
-                switch item {
-                case .mine(let sticker): StickerView(key: sticker.key)
-                case .icon(let name, let tint): QIcon(name: name, style: .duotone, size: 54).foregroundStyle(tint.color)
-                }
+    private func face(_ item: Item) -> some View {
+        Group {
+            switch item {
+            case .mine(let sticker): StickerView(key: sticker.key)
+            case .icon(let name, let tint): QIcon(name: name, style: .duotone, size: 54).foregroundStyle(tint.color)
             }
-            .frame(maxWidth: .infinity)
-            .frame(height: 78)
-            .contentShape(.rect)
         }
-        .contextMenu { menu(item) }
-        .accessibilityLabel(title(item))
+        .frame(maxWidth: .infinity)
+        .frame(height: 78)
+        .contentShape(.rect)
+    }
+
+    private func tick(_ item: Item) { Logger(subsystem: "talku", category: "sticker").notice("flip \(item.id, privacy: .public)") }
+
+    @ViewBuilder private func cell(_ item: Item) -> some View {
+        switch item.id {
+        case "q:hand-heart": face(item).onTapGesture { send(item) }.contextMenu { menu(item) }.accessibilityElement().accessibilityLabel("試1")
+        case "q:heart-hands": Button { send(item) } label: { face(item) }.contextMenu { menu(item).buttonStyle(.automatic) }.accessibilityLabel("試2")
+        case "q:love-letter": Button { send(item) } label: { face(item) }.contextMenu { Button("お気に入り") { tick(item) }; Button("カテゴリ") {} }.accessibilityLabel("試3")
+        case "q:kiss": Button { send(item) } label: { face(item) }.buttonStyle(.borderless).contextMenu { Button("お気に入り") { tick(item) }; Button("カテゴリ") {} }.accessibilityLabel("試4")
+        default: Button { send(item) } label: { face(item) }.contextMenu { menu(item) }.accessibilityLabel(title(item))
+        }
     }
 
     private func title(_ item: Item) -> String {
@@ -202,7 +210,6 @@ struct StickerPanel: View {
 
     @ViewBuilder private func menu(_ item: Item) -> some View {
         let isLiked = prefs.values.likedStickers.contains(item.id)
-        let _ = Logger(subsystem: "talku", category: "sticker").notice("menu \(item.id, privacy: .public) \(isLiked)")
         Button { Logger(subsystem: "talku", category: "sticker").notice("flip \(item.id, privacy: .public)"); withAnimation { Self.flip(item.id, in: &prefs.values.likedStickers) } } label: {
             Label(isLiked ? "お気に入りから外す" : "お気に入り", image: isLiked ? "q-heart-fill" : "q-heart")
         }
@@ -266,5 +273,35 @@ struct StickerPanel: View {
                 talk.post(.sticker, data: MessageData(key: sticker.key, width: image.size.width, height: image.size.height))
             }
         }
+    }
+}
+
+/// 調べる用。指の先にある部品と、その指の動きの状態を書き出す
+@MainActor final class Spy: NSObject {
+    static let shared = Spy()
+    private var clock: CADisplayLink?, last = ""
+
+    func start() {
+        guard clock == nil else { return }
+        let clock = CADisplayLink(target: self, selector: #selector(tick))
+        clock.add(to: .main, forMode: .common)
+        self.clock = clock
+    }
+
+    @objc private func tick() {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        var text = ""
+        for window in scene.windows where !window.isHidden {
+            text += "W \(type(of: window)) \(window.windowLevel.rawValue) tops \(window.subviews.map { String(describing: type(of: $0)) })\n"
+            var view = window.hitTest(CGPoint(x: 116, y: 501), with: nil)
+            while let now = view {
+                let moves = (now.gestureRecognizers ?? []).map { "\(type(of: $0)):\($0.state.rawValue)\($0.isEnabled ? "" : "x")" }
+                text += "  \(type(of: now)) \(moves)\n"
+                view = now.superview
+            }
+        }
+        guard text != last else { return }
+        last = text
+        for line in text.split(separator: "\n") { Logger(subsystem: "talku", category: "spy").notice("\(line, privacy: .public)") }
     }
 }
