@@ -1,3 +1,4 @@
+import OSLog
 import PhotosUI
 import SwiftUI
 
@@ -61,6 +62,7 @@ struct StickerPanel: View {
 
     var body: some View {
         let shown = shown
+        let _ = Logger(subsystem: "talku", category: "sticker").notice("panel \(tab, privacy: .public) \(prefs.values.likedStickers.count)")
         VStack(spacing: 0) {
             tabs
             ScrollView {
@@ -200,7 +202,8 @@ struct StickerPanel: View {
 
     @ViewBuilder private func menu(_ item: Item) -> some View {
         let isLiked = prefs.values.likedStickers.contains(item.id)
-        Button { withAnimation { Self.flip(item.id, in: &prefs.values.likedStickers) } } label: {
+        let _ = Logger(subsystem: "talku", category: "sticker").notice("menu \(item.id, privacy: .public) \(isLiked)")
+        Button { Logger(subsystem: "talku", category: "sticker").notice("flip \(item.id, privacy: .public)"); withAnimation { Self.flip(item.id, in: &prefs.values.likedStickers) } } label: {
             Label(isLiked ? "お気に入りから外す" : "お気に入り", image: isLiked ? "q-heart-fill" : "q-heart")
         }
         Menu {

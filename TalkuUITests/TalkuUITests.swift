@@ -51,6 +51,49 @@ final class TalkuUITests: XCTestCase {
         }
     }
 
+    func testLiked() {
+        continueAfterFailure = true
+        launch()
+        XCTAssertTrue(row("旅行の計画").waitForExistence(timeout: 30))
+        row("旅行の計画").tap()
+        XCTAssertTrue(app.buttons["スタンプ"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["スタンプ"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ハート"].firstMatch.waitForExistence(timeout: 5))
+        func list(_ step: String) {
+            for name in ["お気に入り", "お気に入りから外す", "カテゴリ"] {
+                for one in app.buttons.matching(NSPredicate(format: "label == %@", name)).allElementsBoundByIndex { print("LIKED", step, name, one.frame, one.isHittable) }
+            }
+        }
+        for trial in 0..<4 {
+            let heart = app.buttons["ハート"].firstMatch
+            print("LIKED trial", trial, heart.frame)
+            if trial == 2 {
+                // 長押しのまま、行まで滑らせて離す
+                heart.press(forDuration: 1.2, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 116, dy: 501)), withVelocity: .slow, thenHoldForDuration: 0.3)
+            } else {
+                heart.press(forDuration: 1.1)
+                Thread.sleep(forTimeInterval: trial == 1 ? 4 : 1.5)
+                list("open")
+                shot("l\(trial)-open")
+                let item = trial == 3 ? app.collectionViews.buttons.element(boundBy: 0) : app.buttons["カテゴリ"].firstMatch
+                let target = trial == 3 ? item.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5)) : item.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: -0.5))
+                print("LIKED tap", trial, item.label, item.frame, target.screenPoint)
+                target.tap()
+            }
+            Thread.sleep(forTimeInterval: 1.5)
+            list("after")
+            shot("l\(trial)-after")
+            if app.buttons["カテゴリ"].exists {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+                Thread.sleep(forTimeInterval: 1)
+            }
+            app.buttons["お気に入り"].firstMatch.tap()
+            shot("l\(trial)-tab")
+            app.buttons["Qicons"].firstMatch.tap()
+            Thread.sleep(forTimeInterval: 1)
+        }
+    }
+
     func testHome() {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))

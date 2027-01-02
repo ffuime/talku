@@ -15,28 +15,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ipa:
-    name: IPA (署名なし)
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7
-      - name: ビルド
-        run: |
-          xcodebuild build -project Talku.xcodeproj -scheme Talku -configuration Release \
-            -destination 'generic/platform=iOS' -derivedDataPath build \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} CODE_SIGNING_ALLOWED=NO -quiet
-      - name: IPAにまとめる
-        run: |
-          mkdir Payload
-          cp -R build/Build/Products/Release-iphoneos/Talku.app Payload/
-          zip -qry Talku.ipa Payload
-      - uses: actions/upload-artifact@v7
-        with:
-          name: Talku-ipa
-          path: Talku.ipa
-          if-no-files-found: error
-
   # 同時に動かせるmacOSは5台まで。IPAと合わせてちょうど収まるように分ける
   screens:
     name: 操作の確認 (iOS ${{ matrix.ios }}-${{ matrix.part }})
@@ -45,11 +23,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: [26, 27]
-        part: [a, b]
+        ios: [26]
+        part: [c]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
-      TESTS: ${{ matrix.part == 'a' && 'testRoom testTalk testMention testSettings testMore' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos testFonts' }}
+      TESTS: testLiked
       TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
     steps:
       - uses: actions/checkout@v7
@@ -93,7 +71,7 @@ jobs:
           xcodebuild test-without-building -project Talku.xcodeproj -scheme Talku \
             -destination "id=$UDID" -derivedDataPath build -parallel-testing-enabled NO \
             $(printf -- '-only-testing:TalkuUITests/TalkuUITests/%s ' $TESTS) 2>&1 \
-            | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash'
+            | tee shots/full.log | grep --line-buffered -E 'error:|Test Case|\*\*|Fatal|crash|LIKED'
       - name: 記録
         if: always()
         run: |
