@@ -19,11 +19,10 @@ struct RoomStack: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: UIHostingController(rootView: Self.pass(root, context.environment)))
-        navigation.isNavigationBarHidden = true
+        // isNavigationBarHidden で隠すと、指で戻す操作に指が届かなくなる。バーは残して、見えなくするだけにする
+        navigation.navigationBar.isHidden = true
         navigation.delegate = context.coordinator
         context.coordinator.navigation = navigation
-        navigation.loadViewIfNeeded()
-        context.coordinator.allowPop([navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer])
         return navigation
     }
 
@@ -70,13 +69,8 @@ struct RoomStack: UIViewControllerRepresentable {
         var wanted: [String] = []
         /// いま重なっているルーム
         private var shown: [String] = []
-        private var gates: [PopGate] = []
 
         init(_ stack: RoomStack) { self.stack = stack }
-
-        func allowPop(_ gestures: [UIGestureRecognizer?]) {
-            gates = gestures.compactMap { $0 }.map { PopGate($0, navigation) }
-        }
 
         /// path に合わせて重ね直す。動いている途中なら、終わってから
         func sync() {
@@ -107,44 +101,5 @@ struct RoomStack: UIViewControllerRepresentable {
             }
             sync()
         }
-    }
-}
-
-/// 上のバーを隠していると、指で戻せなくなる。始めてよいかだけを自分で決め、あとは元のまま任せる
-private final class PopGate: NSObject, UIGestureRecognizerDelegate {
-    private weak var original: (any UIGestureRecognizerDelegate)?
-    private weak var navigation: UINavigationController?
-
-    init(_ gesture: UIGestureRecognizer, _ navigation: UINavigationController?) {
-        original = gesture.delegate
-        self.navigation = navigation
-        super.init()
-        gesture.delegate = self
-    }
-
-    override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || original?.responds(to: selector) == true }
-
-    override func forwardingTarget(for selector: Selector!) -> Any? {
-        original?.responds(to: selector) == true ? original : super.forwardingTarget(for: selector)
-    }
-
-    /// 元のままだと、バーを隠しているあいだは指を受け取らない
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
-    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
-
-    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-        guard let navigation, navigation.viewControllers.count > 1, navigation.transitionCoordinator == nil else { return false }
-        if gesture is UIScreenEdgePanGestureRecognizer { return true }
-        guard let pan = gesture as? UIPanGestureRecognizer else { return true }
-        let speed = pan.velocity(in: navigation.view)
-        guard speed.x > abs(speed.y) else { return false }
-        // 横に動かせるものの上では、左端まで戻っているときだけ
-        var view = navigation.view.hitTest(pan.location(in: navigation.view), with: nil)
-        while let current = view {
-            if let scroll = current as? UIScrollView, scroll.contentSize.width > scroll.bounds.width + 1,
-               scroll.contentOffset.x > 1 - scroll.adjustedContentInset.left { return false }
-            view = current.superview
-        }
-        return true
     }
 }
