@@ -144,6 +144,9 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
         }
     }
 
+    /// SwiftUIを絵にする仕組みは、最初の1回だけ用意に時間がかかる。長押しの途中で待たせないように、先に済ませる
+    static func warmUp() { _ = ImageRenderer(content: Text("あ")).uiImage }
+
     /// 吹き出しを絵にする
     private static func draw(_ held: HeldMark, _ size: CGSize, _ traits: UITraitCollection) -> UIImage? {
         let line = held.line

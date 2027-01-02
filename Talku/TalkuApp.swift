@@ -87,6 +87,11 @@ struct RootView: View {
         }
         .onAppear { Rooms.open = { id in if let room = store.room(id) { Task { await move(to: room) } } } }
         .onChange(of: store.isOn) { if !store.isOn { path = [] } }
+        .task {
+            // 最初の画面が落ち着いてから
+            try? await Task.sleep(for: .milliseconds(700))
+            BubbleMenu.warmUp()
+        }
     }
 
     private func open(_ room: Room) async {
