@@ -69,7 +69,7 @@ final class TalkuUITests: XCTestCase {
             print("LIKED trial", trial, heart.frame)
             if trial == 2 {
                 // 長押しのまま、行まで滑らせて離す
-                heart.press(forDuration: 1.2, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 116, dy: 501)), withVelocity: .slow, thenHoldForDuration: 0.3)
+                heart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2, thenDragTo: app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 116, dy: 501)), withVelocity: .slow, thenHoldForDuration: 0.3)
             } else {
                 heart.press(forDuration: 1.1)
                 Thread.sleep(forTimeInterval: trial == 1 ? 4 : 1.5)
