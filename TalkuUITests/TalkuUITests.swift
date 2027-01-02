@@ -360,7 +360,7 @@ final class TalkuUITests: XCTestCase {
         shot("60-scheduled")
         XCTAssertLessThan(text("いよいよ明日").frame.maxY, field.frame.minY)
 
-        app.buttons["検索"].firstMatch.tap()
+        app.navigationBars.buttons["検索"].firstMatch.tap()
         let search = app.textFields["メッセージを検索"]
         XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.typeText("ok")
@@ -535,9 +535,21 @@ final class TalkuUITests: XCTestCase {
         launch()
         XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
         let field = app.descendants(matching: .any)["message-text"].firstMatch
+        // ルームの中では、タブバーを出さない
+        row("ちょいメモ").tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["アルバム"].waitForNonExistence(timeout: 5))
+        // 「https://」がなくても、リンクになる
+        XCTAssertTrue(app.descendants(matching: .any)["link-card"].firstMatch.waitForExistence(timeout: 5))
+        shot("c0-link-icon")
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
+
         app.buttons["検索"].firstMatch.tap()
-        let search = app.textFields["メッセージを検索"]
+        let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
+        shot("c1-search-empty")
+        if app.keyboards.count == 0 { search.tap() }
         search.typeText("ffui")
         let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).firstMatch
         XCTAssertTrue(hit.waitForExistence(timeout: 5))
@@ -552,11 +564,19 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 5))
         Thread.sleep(forTimeInterval: 1.5)
         shot("c2-found")
-        // シートから移ったときに、ルーム名が二重に出たことがある
+        // 検索から移ったときに、ルーム名が二重に出たことがある
         let titles = app.navigationBars.descendants(matching: .any).matching(NSPredicate(format: "label == '旅行の計画'")), found = titles.count
         XCTAssertTrue(card.isHittable)
         app.navigationBars.buttons.firstMatch.tap()
 
+        // 戻ると、見つかったものがそのまま残っている
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        shot("c2-back")
+        // 検索を閉じると、前のタブに戻る
+        for name in ["閉じる", "キャンセル", "ホーム"] where !app.buttons["アルバム"].exists {
+            if app.buttons[name].firstMatch.exists { app.buttons[name].firstMatch.tap() }
+            _ = app.buttons["アルバム"].waitForExistence(timeout: 2)
+        }
         XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
         app.buttons["アルバム"].firstMatch.tap()
         let photo = app.buttons.matching(identifier: "photo").firstMatch
@@ -571,6 +591,10 @@ final class TalkuUITests: XCTestCase {
         shot("c5-album-talk")
         XCTAssertEqual(found, titles.count)
         app.navigationBars.buttons.firstMatch.tap()
+        // 戻ると、アルバムのまま
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["ホーム"].waitForExistence(timeout: 5))
+        app.buttons["ホーム"].firstMatch.tap()
 
         XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 5))
         app.buttons["設定"].firstMatch.tap()

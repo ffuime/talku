@@ -1,7 +1,8 @@
+import SwiftData
 import SwiftUI
 
 /// 全部のルームの写真を、月ごとに並べる
-struct AlbumSheet: View {
+struct AlbumScreen: View {
     private struct Month: Identifiable {
         let id: Date
         let lines: [Line]
@@ -11,51 +12,49 @@ struct AlbumSheet: View {
     @State private var months: [Month]?
     @State private var photo: Line?
     @State private var spots = Spots(radius: 0, pixel: 400)
-    @Environment(\.dismiss) private var dismiss
+    @Query private var rooms: [Room]
 
     var body: some View {
-        SheetFrame(title: "アルバム", detents: [.large]) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
-                        ForEach(months ?? []) { month in
-                            Section {
-                                ForEach(month.lines) { line in
-                                    Color.clear
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .overlay {
-                                            GeometryReader { geo in
-                                                PhotoTile(line: line, spots: spots, size: geo.size) { withoutAnimation { photo = line } }
-                                            }
+        ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 3), spacing: 3) {
+                    ForEach(months ?? []) { month in
+                        Section {
+                            ForEach(month.lines) { line in
+                                Color.clear
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .overlay {
+                                        GeometryReader { geo in
+                                            PhotoTile(line: line, spots: spots, size: geo.size) { withoutAnimation { photo = line } }
                                         }
-                                }
-                            } header: {
-                                Text(month.id.monthLabel)
-                                    .font(.ui(.title3, .bold))
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(.horizontal, 20)
-                                    .padding(.top, 18)
-                                    .padding(.bottom, 8)
-                                    .accessibilityAddTraits(.isHeader)
+                                    }
                             }
+                        } header: {
+                            Text(month.id.monthLabel)
+                                .font(.ui(.title3, .bold))
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 18)
+                                .padding(.bottom, 8)
+                                .accessibilityAddTraits(.isHeader)
                         }
                     }
-                    LockedRooms().padding(.vertical, 20)
                 }
-                .onChange(of: spots.hidden) { if let id = spots.hidden { proxy.scrollTo(id) } }
+                LockedRooms().padding(.vertical, 20)
             }
-            .overlay { if months?.isEmpty == true { ContentUnavailableView { Text("まだありません") } } }
+            .onChange(of: spots.hidden) { if let id = spots.hidden { proxy.scrollTo(id) } }
         }
+        .overlay { if months?.isEmpty == true { ContentUnavailableView { Text("まだありません") } } }
+        .background(Color.page)
+        .navigationTitle("アルバム")
+        .toolbarTitleDisplayMode(.inline)
         .modifier(Shielded())
-        .fullScreenCover(item: $photo) { line in
+        .fullScreenCover(item: $photo, onDismiss: Rooms.depart) { line in
             PhotoViewer(photos: (months ?? []).flatMap(\.lines).reversed(), start: line, spots: spots, next: ("トークで見る", "message-dots")) { _ in
-            } closed: { photo = nil } picked: { line in
-                Rooms.plan(line)
-                dismiss()
-            }
+            } closed: { photo = nil } picked: { Rooms.plan($0) }
             .presentationBackground(.clear)
         }
-        .task(id: Guard.shared.opened) {
+        .task(id: Guard.shared.mark(rooms)) {
             // アプリを離れてロックが掛かったら、ロックしたルームの写真も閉じる
             if let photo, Store.shared.room(photo.roomID).map(Guard.shared.isOpen) != true {
                 self.photo = nil

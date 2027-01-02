@@ -10,6 +10,8 @@ final class Links {
         var title: String?
         /// 絵の名前。中身は Files に置く
         var picture: String?
+        /// 絵がなく、サイトのアイコンで代わりにしたもの。前の版で取ったものは nil で、取り直す
+        var isIcon: Bool?
     }
 
     static let shared = Links()
@@ -19,20 +21,41 @@ final class Links {
     @ObservationIgnored private var asked: [String: LPMetadataProvider] = [:]
     private static let name = "links.json"
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    /// 「https://」のないリンク。日本語とつながっていても拾えるように、英数字だけを見る。1つめのかっこがドメイン
+    private static let bare = try? NSRegularExpression(pattern: #"(?<![A-Za-z0-9@._%+/:-])((?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,24})(?::\d+)?(?:[/?](?:[A-Za-z0-9\-._~%!$&'()*+,;=:@/?#\[\]]*[A-Za-z0-9\-_~%&=+/#])?)?(?![A-Za-z0-9@-])"#)
+    /// ドメインにもあるが、たいていはファイルの名前
+    private static let files: Set = ["zip", "mov", "md"]
 
     private init() {
         if let data = try? Data(contentsOf: Files.cacheFolder.appending(path: Self.name)), let saved = try? JSONDecoder().decode([String: Card].self, from: data) { cards = saved }
     }
 
     /// 文の中の、はじめのリンク
-    static func first(in text: String) -> URL? {
-        guard text.contains("https://") else { return nil }
-        return detector?.matches(in: text, range: NSRange(text.startIndex..., in: text)).lazy.compactMap(\.url).first { $0.scheme == "https" && $0.host() != nil }
+    static func first(in text: String) -> URL? { find(in: text).first { $0.url.scheme == "https" && $0.url.host() != nil }?.url }
+
+    /// 文の中のリンク。「https://」はなくてもいい
+    static func find(in text: String) -> [(range: Range<String.Index>, url: URL)] {
+        guard text.contains("."), let detector, let bare else { return [] }
+        let all = NSRange(text.startIndex..., in: text)
+        var found: [(range: Range<String.Index>, url: URL)] = detector.matches(in: text, range: all).compactMap { match in
+            guard let url = match.url, let range = Range(match.range, in: text), ["http", "https"].contains(url.scheme), text[range].contains("://") else { return nil }
+            return (range, url)
+        }
+        for match in bare.matches(in: text, range: all) {
+            guard let range = Range(match.range, in: text), let hostRange = Range(match.range(at: 1), in: text), !found.contains(where: { $0.range.overlaps(range) }) else { continue }
+            let host = String(text[hostRange])
+            if range == hostRange, let end = host.split(separator: ".").last, files.contains(end.lowercased()) { continue }
+            // 実際にあるドメインの形かどうか
+            guard let hit = detector.firstMatch(in: host, range: NSRange(host.startIndex..., in: host)), hit.range.length == host.utf16.count,
+                  let url = URL(string: "https://\(text[range])") else { continue }
+            found.append((range, url))
+        }
+        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     func get(_ url: URL) async {
         let address = url.absoluteString
-        guard cards[address] == nil, asked[address] == nil else { return }
+        guard cards[address]?.isIcon == nil, asked[address] == nil else { return }
         #if DEBUG
         if Demo.isOn { return }
         #endif
@@ -40,7 +63,7 @@ final class Links {
         provider.timeout = 15
         asked[address] = provider
         guard let found = await Self.fetch(provider, url) else { return }
-        var card = Card(title: found.title)
+        var card = Card(title: found.title, isIcon: found.isIcon)
         if let data = found.picture, let photo = await Files.photo(data, .light) {
             let key = "link-" + SHA256.hash(data: Data(address.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
             Files.put(photo.data, key)
@@ -55,15 +78,15 @@ final class Links {
         asked = [:]
     }
 
-    private struct Found: Sendable { var title: String?, picture: Data? }
+    private struct Found: Sendable { var title: String?, picture: Data?, isIcon = false }
 
     private static func fetch(_ provider: LPMetadataProvider, _ url: URL) async -> Found? {
         await withCheckedContinuation { done in
             provider.startFetchingMetadata(for: url) { @Sendable about, _ in
                 guard let about else { return done.resume(returning: nil) }
-                let title = about.title
+                let title = about.title, isIcon = about.imageProvider == nil
                 guard let image = about.imageProvider ?? about.iconProvider else { return done.resume(returning: Found(title: title)) }
-                _ = image.loadDataRepresentation(for: .image) { @Sendable data, _ in done.resume(returning: Found(title: title, picture: data)) }
+                _ = image.loadDataRepresentation(for: .image) { @Sendable data, _ in done.resume(returning: Found(title: title, picture: data, isIcon: isIcon)) }
             }
         }
     }
@@ -85,8 +108,17 @@ struct LinkCard: View {
         Button { openURL(url) } label: {
             HStack(spacing: 10) {
                 ZStack {
-                    QIcon(name: "link", size: 22).opacity(0.6)
-                    if let picture = card?.picture { FileImage(key: picture, maxPixel: 300).scaledToFill().frame(width: Self.side, height: Self.side) }
+                    if let picture = card?.picture {
+                        // 透けた絵は、白の上に載せる
+                        Color.white
+                        if card?.isIcon == true {
+                            FileImage(key: picture, maxPixel: 300).scaledToFit().frame(width: 32, height: 32).clipShape(.rect(cornerRadius: 7))
+                        } else {
+                            FileImage(key: picture, maxPixel: 300).scaledToFill().frame(width: Self.side, height: Self.side)
+                        }
+                    } else {
+                        QIcon(name: "link", size: 22).opacity(0.6)
+                    }
                 }
                 .frame(width: Self.side, height: Self.side)
                 .background(ForegroundStyle().opacity(0.1))

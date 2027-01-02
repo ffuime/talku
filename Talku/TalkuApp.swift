@@ -43,7 +43,11 @@ struct TalkuApp: App {
 struct RootView: View {
     private let store = Store.shared
     @Environment(\.scenePhase) private var phase
-    @State private var path: [String] = []
+    private enum Place: Hashable { case home, album, search }
+
+    @State private var place = Place.home
+    /// タブごとに、重ねて開いているルーム
+    @State private var paths: [Place: [String]] = [:]
     @State private var invited = ""
     @State private var isShowingDates = false
     @State private var note = NoteStage()
@@ -51,11 +55,17 @@ struct RootView: View {
     var body: some View {
         Group {
             if store.isOn {
-                NavigationStack(path: $path) {
-                    HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
-                        .ignoresSafeArea(.keyboard)
-                        .navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
+                TabView(selection: $place) {
+                    Tab("ホーム", image: place == .home ? "q-message-fill" : "q-message", value: Place.home) {
+                        stack(.home) {
+                            HomeScreen(isShowingDates: $isShowingDates, note: note) { room in Task { await open(room) } }
+                                .ignoresSafeArea(.keyboard)
+                        }
+                    }
+                    Tab("アルバム", image: place == .album ? "q-image-2-fill" : "q-image-2", value: Place.album) { stack(.album) { AlbumScreen() } }
+                    Tab("検索", image: "q-search", value: Place.search, role: .search) { stack(.search) { SearchScreen() } }
                 }
+                .tabViewSearchActivation(.searchTabSelection)
                 .accessibilityHidden(note.isOpen)
                 .overlay { if note.isOpen { NoteComposer(stage: note) } }
             } else {
@@ -88,7 +98,7 @@ struct RootView: View {
             }
         }
         .onAppear { Rooms.open = { id in if let room = store.room(id) { Task { await move(to: room) } } } }
-        .onChange(of: store.isOn) { if !store.isOn { path = [] } }
+        .onChange(of: store.isOn) { if !store.isOn { goHome() } }
         .task {
             // 最初の画面が落ち着いてから
             try? await Task.sleep(for: .milliseconds(700))
@@ -96,8 +106,26 @@ struct RootView: View {
         }
     }
 
+    private func stack(_ place: Place, @ViewBuilder content: () -> some View) -> some View {
+        NavigationStack(path: Binding { paths[place] ?? [] } set: { paths[place] = $0 }) {
+            content().navigationDestination(for: String.self) { RoomDestination(id: $0).id($0) }
+        }
+    }
+
+    /// いま見えているタブの、重なり
+    private var path: [String] {
+        get { paths[place] ?? [] }
+        nonmutating set { paths[place] = newValue }
+    }
+
+    private func goHome() {
+        paths = [:]
+        place = .home
+    }
+
     private func open(_ room: Room) async {
         guard path.last != room.id, await Guard.shared.open(room) else { return }
+        place = .home
         path = [room.id]
     }
 
@@ -120,15 +148,15 @@ struct RootView: View {
                 if let room = store.room(id) { await path.isEmpty ? open(room) : move(to: room) }
             }
         case "dates":
-            path = []
+            goHome()
             isShowingDates = store.isOn
-        default: path = []
+        default: goHome()
         }
     }
 
     private func leave() {
         store.disconnect()
-        if path.contains(where: { store.room($0)?.isLocked == true }) { path = [] }
+        paths = paths.filter { !$1.contains { store.room($0)?.isLocked == true } }
         Guard.shared.closeAll()
         // 送りかけのものを、止められる前に送り切る
         let task = UIApplication.shared.beginBackgroundTask()
@@ -148,7 +176,7 @@ private struct RoomDestination: View {
 
     var body: some View {
         if let room = rooms.first {
-            RoomScreen(room: room)
+            RoomScreen(room: room).toolbarVisibility(.hidden, for: .tabBar)
         } else {
             Color.clear.onAppear { dismiss() }
         }

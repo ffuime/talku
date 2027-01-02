@@ -90,6 +90,9 @@ import SwiftUI
         add("main", "2", 12 * minute, "いいよ〜")
         add("main", "1", 10 * minute, "やった")
         add("main", "1", 2 * minute, "先に着いたら\n中で待ってて")
+        Files.demo(face("cat", .clear, UIColor(hex: 0x5A9F84)), "demo-icon")
+        Links.shared.demo("https://ffui.me/qicons/", Links.Card(title: "Qicons", picture: "demo-icon", isIcon: true))
+        add("memo", "1", 4 * hour, "アイコンはffui.me/qicons/で見られるよ")
         add("memo", "2", 3 * hour, "牛乳と卵、あと電池")
         add("secret", "2", 5 * hour, "誰にも言わないでね")
         add("trip", "1", 80 * hour, "新幹線は10時の便をとったよ")
@@ -120,7 +123,7 @@ import SwiftUI
         }
         add("2", 90, .image, "", MessageData(key: "demo-photo", width: 480, height: 480))
         Files.demo(face("turtle", UIColor(hex: 0xCFE3F1), UIColor(hex: 0x2E5A7E)), "demo-link")
-        Links.shared.demo("https://ffui.me/", Links.Card(title: "富士山のふもとを歩く、1泊2日の旅", picture: "demo-link"))
+        Links.shared.demo("https://ffui.me/", Links.Card(title: "富士山のふもとを歩く、1泊2日の旅", picture: "demo-link", isIcon: false))
         let question = add("2", 89, .text, "ここ行きたい！ https://ffui.me/")
         question.isPinned = true
         question.reactions = ["1": "❤️"]

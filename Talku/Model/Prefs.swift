@@ -86,15 +86,17 @@ final class Prefs {
 
 @MainActor extension Color {
     /// 自分の吹き出し
-    static var bubble: Color { Prefs.now.bubble?.color ?? .brandFill }
-    static var bubbleText: Color { Prefs.now.bubble?.textColor ?? .white }
+    static var bubble: Color { Prefs.now.bubble?.color ?? .themeBubble }
+    static var bubbleText: Color { Prefs.now.bubble?.textColor ?? Look.shared.color(\.ink) }
     /// 相手の吹き出し。背景が少し透ける
     static var partnerBubble: Color {
         if let tint = Prefs.now.partnerBubble { return tint.color }
         let light = Look.shared.light.page, dark = Look.shared.dark.page
-        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark).mixed(.white, 0.2).withAlphaComponent(0.7) : UIColor(hex: light).mixed(.black, 0.12).withAlphaComponent(0.7) })
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: dark).mixed(.white, 0.18).withAlphaComponent(0.7) : UIColor(hex: light).mixed(.black, 0.1).withAlphaComponent(0.7) })
     }
     static var partnerBubbleText: Color { Prefs.now.partnerBubble?.textColor ?? .primary }
+    /// リアクションの丸。吹き出しよりも、さらに薄くする
+    var faded: Color { mix(with: .page, by: 0.5) }
 }
 
 extension Tint {

@@ -24,7 +24,7 @@ struct TalkLookScreen: View {
                     Text("あ").font(.ui(size: 25))
                 }
             }
-            Section("自分の吹き出し") { BubbleTints(selection: $prefs.values.bubble, plain: .brandFill) }
+            Section("自分の吹き出し") { BubbleTints(selection: $prefs.values.bubble, plain: .themeBubble) }
             Section("相手の吹き出し") { BubbleTints(selection: $prefs.values.partnerBubble, plain: Color(.systemGray4)) }
             Section("吹き出しの形") {
                 HStack(spacing: 14) {

@@ -1,4 +1,5 @@
 import QuickLook
+import SwiftData
 import SwiftUI
 
 /// 一覧に出すメッセージ1件。押すと、トークのその場所へ飛ぶ
@@ -10,8 +11,13 @@ private struct LineButton: View {
 
     var body: some View {
         Button {
-            if let talk { talk.jump = line.id } else { Rooms.plan(line) }
-            dismiss()
+            if let talk {
+                talk.jump = line.id
+                dismiss()
+            } else {
+                UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                Rooms.go(to: line)
+            }
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Face(person: Store.shared.people[line.authorID], size: 36)
@@ -33,9 +39,8 @@ private struct LineButton: View {
     }
 }
 
-struct SheetFrame<Content: View>: View {
+private struct SheetFrame<Content: View>: View {
     let title: String
-    var detents: Set<PresentationDetent> = [.medium, .large]
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
 
@@ -49,7 +54,7 @@ struct SheetFrame<Content: View>: View {
                 .toolbar { CloseButton { dismiss() } }
         }
         .tint(Color.primary)
-        .presentationDetents(detents)
+        .presentationDetents([.medium, .large])
         .presentationBackground(Color.page)
     }
 }
@@ -153,17 +158,15 @@ private struct FileRow: View {
     }
 }
 
-/// ルームの中の検索。talk がなければ、全部のルームから探す
+/// ルームの中の検索
 struct SearchSheet: View {
-    var talk: Talk?
+    let talk: Talk
     @State private var text = ""
-    @State private var found: [Line] = []
-    @State private var all: [(key: String, line: Line)] = []
     @FocusState private var isFocused: Bool
 
     var body: some View {
         SheetFrame(title: "検索") {
-            List {
+            SearchList(talk: talk, text: text) {
                 HStack(spacing: 10) {
                     QIcon(name: "search-2", size: 20).foregroundStyle(.secondary)
                     TextField("メッセージを検索", text: $text)
@@ -178,17 +181,50 @@ struct SearchSheet: View {
                 .background(Color.primary.opacity(0.07), in: .capsule)
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
-                ForEach(found) { LineButton(line: $0, talk: talk) }
-                if found.isEmpty, !text.isEmpty {
-                    Text("見つかりませんでした").font(.ui(.body)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
-                        .listRowSeparator(.hidden).listRowBackground(Color.clear)
-                }
-                if talk == nil, !text.isEmpty { LockedRooms().listRowSeparator(.hidden).listRowBackground(Color.clear) }
             }
         }
-        .modifier(Shielded())
         .onAppear { isFocused = true }
-        .task(id: Guard.shared.opened) {
+    }
+}
+
+/// 全部のルームからの検索。入力欄はタブバーの所に出る
+struct SearchScreen: View {
+    @State private var text = ""
+
+    var body: some View {
+        SearchList(talk: nil, text: text) {}
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(Color.page)
+            .navigationTitle("検索")
+            .toolbarTitleDisplayMode(.inline)
+            .searchable(text: $text, prompt: "メッセージを検索")
+            .autocorrectionDisabled()
+            .modifier(Shielded())
+    }
+}
+
+/// 見つかったもの。talk がなければ、全部のルームから探す
+private struct SearchList<Header: View>: View {
+    let talk: Talk?
+    let text: String
+    @ViewBuilder let header: Header
+
+    @Query private var rooms: [Room]
+    @State private var found: [Line] = []
+    @State private var all: [(key: String, line: Line)] = []
+
+    var body: some View {
+        List {
+            header
+            ForEach(found) { LineButton(line: $0, talk: talk) }
+            if found.isEmpty, !text.isEmpty {
+                Text("見つかりませんでした").font(.ui(.body)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
+                    .listRowSeparator(.hidden).listRowBackground(Color.clear)
+            }
+            if talk == nil, !text.isEmpty { LockedRooms().listRowSeparator(.hidden).listRowBackground(Color.clear) }
+        }
+        .task(id: Guard.shared.mark(rooms)) {
             let lines = if let talk { Store.shared.lines(in: talk.room) { !$0.isScheduled } } else { await Store.shared.lines() }
             guard !Task.isCancelled else { return }
             all = lines.map { ($0.summary.searchKey, $0) }

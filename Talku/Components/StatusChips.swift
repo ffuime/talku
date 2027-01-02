@@ -47,7 +47,7 @@ struct StatusChips: View {
             .padding(.horizontal, 14)
             .frame(height: 38)
             .foregroundStyle(isOn ? Color.white : Color.primary)
-            .background(isOn ? Color.brandFill : Color.primary.opacity(0.05), in: .capsule)
+            .background(isOn ? Color.brandFill : Color.clear, in: .capsule)
             .overlay { Capsule().strokeBorder(isOn ? Color.brandFill : Color.primary.opacity(0.14)) }
             .contentShape(.capsule)
             .animation(.snappy(duration: 0.22), value: isOn)

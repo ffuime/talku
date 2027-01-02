@@ -30,7 +30,13 @@ import LocalAuthentication
 
     static func go(_ id: String) { open(id) }
 
-    /// シートの中から、ルームのメッセージへ。シートが閉じ終わってから移る
+    /// ルームのメッセージへ
+    static func go(to line: Line) {
+        target = (line.roomID, line.id)
+        open(line.roomID)
+    }
+
+    /// 上に開いている画面が閉じ終わってから、ルームのメッセージへ移る
     static func plan(_ line: Line) { planned = (line.roomID, line.id) }
 
     static func depart() {
@@ -56,6 +62,11 @@ final class Guard {
     @ObservationIgnored var alwaysPasses = false
 
     func isOpen(_ room: Room) -> Bool { !room.isLocked || opened.contains(room.id) }
+
+    /// 開けているルームと、その新しさ。変わったら、全部のルームから集めたものを作り直す
+    func mark(_ rooms: [Room]) -> [String: Date] {
+        Dictionary(rooms.filter(isOpen).map { ($0.id, $0.updatedAt) }) { a, _ in a }
+    }
 
     func open(_ room: Room) async -> Bool {
         if isOpen(room) { return true }

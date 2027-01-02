@@ -9,8 +9,6 @@ struct HomeScreen: View {
     private let store = Store.shared
     @Query private var rooms: [Room]
     @State private var isShowingSettings = false
-    @State private var isSearching = false
-    @State private var isShowingAlbum = false
     @State private var isInviting = false
     @State private var editor: Editor?
     @State private var deleting: [Room] = []
@@ -61,17 +59,15 @@ struct HomeScreen: View {
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button { isSearching = true } label: { Label("検索", image: "q-search-2") }
-                Button { isShowingAlbum = true } label: { Label("アルバム", image: "q-images") }
                 Button { isShowingDates = true } label: { Label("記念日", image: "q-calendar-heart") }
                 Button { isShowingSettings = true } label: { Label("設定", image: "q-settings") }
             }
         }
+        // 選択しているあいだは、タブバーの代わりに操作を出す
+        .toolbarVisibility(selection == nil ? .automatic : .hidden, for: .tabBar)
         .safeAreaBar(edge: .bottom) { if let selection { actions(shown.filter { selection.contains($0.id) }) } }
         .sheet(isPresented: $isShowingSettings) { SettingsScreen() }
         .sheet(isPresented: $isShowingDates) { DatesScreen() }
-        .sheet(isPresented: $isSearching, onDismiss: Rooms.depart) { SearchSheet() }
-        .sheet(isPresented: $isShowingAlbum, onDismiss: Rooms.depart) { AlbumSheet() }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .sheet(item: $editor) { RoomEditor(room: $0.room) }
         .alert(deleting.count > 1 ? "\(deleting.count)個のルームを削除しますか？" : "「\(deleting.first?.name ?? "")」を削除しますか？",

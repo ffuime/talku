@@ -114,7 +114,7 @@ struct Reactions: View {
                     Text(line.reactions[member] ?? "")
                         .font(.system(size: 20))
                         .frame(width: Self.size, height: Self.size)
-                        .background { shape.fill(isMe ? Color.bubble : Color.partnerBubble) }
+                        .background { shape.fill((isMe ? Color.bubble : Color.partnerBubble).faded) }
                         .contentShape(.circle)
                 }
                 .buttonStyle(.plain)
@@ -433,11 +433,7 @@ struct BubbleView: View {
         for hit in Mention.find(in: text, line.data.mentions ?? []) {
             if let url = Rooms.url(hit.mention.room) { link(hit.range, url) { $0.font = .message.weight(.semibold) } }
         }
-        guard text.contains("://") || text.contains("www."), let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return result }
-        for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
-            guard let url = match.url, ["http", "https"].contains(url.scheme), let range = Range(match.range, in: text) else { continue }
-            link(range, url) { $0.underlineStyle = .single }
-        }
+        for hit in Links.find(in: text) { link(hit.range, hit.url) { $0.underlineStyle = .single } }
         return result
     }
 }
