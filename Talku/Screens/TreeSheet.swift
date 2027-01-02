@@ -64,7 +64,7 @@ struct TreeSheet: View {
         .quickLookPreview($talk.preview)
         .sheet(item: $talk.sheet) { TalkSheet(talk: talk, sheet: $0) }
         .fullScreenCover(item: $talk.photo) { line in
-            PhotoViewer(room: room, start: line, spots: talk.spots) { _ in } closed: { talk.photo = nil } reply: { talk.reply(to: $0) }
+            PhotoViewer(room: room, start: line, spots: talk.spots) { _ in } closed: { talk.photo = nil } picked: { talk.reply(to: $0) }
                 .presentationBackground(.clear)
         }
         .presentationDetents([.medium, .large])

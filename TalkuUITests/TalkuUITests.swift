@@ -530,6 +530,55 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
     }
 
+    /// 全部のルームからの検索、アルバム、紐付けの解除
+    func testFind() {
+        launch()
+        XCTAssertTrue(row("メイン").waitForExistence(timeout: 30))
+        let field = app.descendants(matching: .any)["message-text"].firstMatch
+        app.buttons["検索"].firstMatch.tap()
+        let search = app.textFields["メッセージを検索"]
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.typeText("ffui")
+        let hit = app.buttons.matching(NSPredicate(format: "label CONTAINS 'ここ行きたい'")).firstMatch
+        XCTAssertTrue(hit.waitForExistence(timeout: 5))
+        XCTAssertTrue(text("@旅行の計画").exists)
+        shot("c1-search")
+        app.buttons["ロック中のルームも見る"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["ロック中のルームも見る"].waitForNonExistence(timeout: 5))
+        // 押すと、そのルームのその場所へ移る
+        hit.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        let card = app.descendants(matching: .any)["link-card"].firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("c2-found")
+        XCTAssertTrue(card.isHittable)
+        app.navigationBars.buttons.firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["アルバム"].waitForExistence(timeout: 5))
+        app.buttons["アルバム"].firstMatch.tap()
+        let photo = app.buttons.matching(identifier: "photo").firstMatch
+        XCTAssertTrue(photo.waitForExistence(timeout: 5))
+        shot("c3-album")
+        photo.tap()
+        XCTAssertTrue(app.buttons["トークで見る"].waitForExistence(timeout: 5))
+        shot("c4-album-viewer")
+        app.buttons["トークで見る"].firstMatch.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1.5)
+        shot("c5-album-talk")
+        app.navigationBars.buttons.firstMatch.tap()
+
+        XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 5))
+        app.buttons["設定"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["紐付けを解除"].waitForExistence(timeout: 5))
+        shot("c6-partner")
+        app.buttons["紐付けを解除"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.buttons["解除"].waitForExistence(timeout: 5))
+        shot("c7-leave")
+        app.alerts.buttons["キャンセル"].tap()
+    }
+
     /// 記念日、テーマ、フォント
     func testDatesAndLook() {
         launch("-fonts", "http://127.0.0.1:8787")
@@ -708,5 +757,19 @@ final class TalkuUITests: XCTestCase {
         _ = try call("sync", token: token, ["since": 0, "ops": [op("read", ["room": main, "seq": messages.last?["seq"] ?? 0])]])
         XCTAssertTrue(text("既読").waitForExistence(timeout: 10))
         shot("44-read")
+
+        // 紐付けを解除すると、始めの画面に戻る。相手には、抜けたことが伝わる
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.buttons["設定"].waitForExistence(timeout: 5))
+        app.buttons["設定"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["紐付けを解除"].waitForExistence(timeout: 5))
+        app.buttons["紐付けを解除"].firstMatch.tap()
+        XCTAssertTrue(app.alerts.buttons["解除"].waitForExistence(timeout: 5))
+        app.alerts.buttons["解除"].tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 15))
+        shot("45-left")
+        let after = try call("sync", token: token, ["since": 0, "ops": []])
+        XCTAssertEqual((after["members"] as? [[String: Any]])?.first { $0["id"] as? String == "1" }?["gone"] as? Bool, true)
+        XCTAssertEqual((after["messages"] as? [[String: Any]])?.count, 2)
     }
 }

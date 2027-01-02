@@ -11,7 +11,7 @@ import Vision
     private static let images = NSCache<NSString, UIImage>()
     private static var loading: [String: Task<URL?, Never>] = [:]
     private static var waitingFolder: URL { URL.applicationSupportDirectory.appending(path: "waiting", directoryHint: .isDirectory) }
-    private static var cacheFolder: URL { URL.cachesDirectory.appending(path: "files", directoryHint: .isDirectory) }
+    static var cacheFolder: URL { URL.cachesDirectory.appending(path: "files", directoryHint: .isDirectory) }
 
     /// これから送るもの
     static func keep(_ data: Data, _ key: String) { write(data, waitingFolder, key) }
@@ -29,13 +29,18 @@ import Vision
         try? data.write(to: folder.appending(path: key))
     }
 
+    /// 取り直せるもの。リンク先の絵など
+    static func put(_ data: Data, _ key: String) { write(data, cacheFolder, key) }
+
     static func load(_ key: String) async -> URL? {
         // サーバーから来た名前なので、置き場所の外を指さないことを確かめる
-        guard UUID(uuidString: key) != nil || key.hasPrefix("demo") else { return nil }
+        let isLink = key.wholeMatch(of: #/link-[0-9a-f]+/#) != nil
+        guard UUID(uuidString: key) != nil || key.hasPrefix("demo") || isLink else { return nil }
         for folder in [waitingFolder, cacheFolder] {
             let url = folder.appending(path: key)
             if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return url }
         }
+        if isLink { return nil }
         if let task = loading[key] { return await task.value }
         let task = Task { () -> URL? in
             guard let data = await Store.shared.download(key) else { return nil }
@@ -62,6 +67,13 @@ import Vision
         try? FileManager.default.removeItem(at: cacheFolder)
         URLCache.shared.removeAllCachedResponses()
         images.removeAllObjects()
+        Links.shared.clear()
+    }
+
+    /// 紐付けが終わったときに、全部消す
+    static func wipe() {
+        clearCache()
+        try? FileManager.default.removeItem(at: waitingFolder)
     }
 
     static func cached(_ key: String, _ maxPixel: CGFloat) -> UIImage? { images.object(forKey: "\(key)@\(Int(maxPixel))" as NSString) }

@@ -140,6 +140,21 @@ final class Store {
         close()
     }
 
+    /// 自分だけが抜ける。このiPhoneからは消え、相手には残る
+    func leave() async throws {
+        // 送りかけのものは、先に届けておく
+        await sync()
+        // 抜けたことでサーバーが通信を切っても、「切れました」と出さない
+        disconnect()
+        do {
+            let _: Empty = try await call("POST", "leave")
+        } catch {
+            connect()
+            throw error
+        }
+        close()
+    }
+
     /// 相手の席への招待を作り直す
     func renewInvite() async throws {
         struct Reply: Decodable { let invite: String }
@@ -152,10 +167,12 @@ final class Store {
     private func close() {
         disconnect()
         shrinking?.cancel()
+        uploading?.cancel()
         lastShrink = .distantPast
         account = nil
         if file != nil { Account.save(nil) }
         wipe()
+        Files.wipe()
         publish()
         isOn = false
         Task { await Live.end(except: nil) }
@@ -224,7 +241,7 @@ final class Store {
     /// 文を送る。「@ルーム名」があれば、そのルームにも同じものを送る
     @discardableResult
     func say(_ text: String, in room: Room, way: Way = Way()) -> String {
-        let others = ((try? context.fetch(FetchDescriptor<Room>())) ?? []).filter { $0.id != room.id }
+        let others = rooms.filter { $0.id != room.id }
         let known = others.map { Mention(room: $0.id, name: $0.name) }
         var mentions: [Mention] = []
         for hit in Mention.find(in: text, known) where mentions.count < 10 && !mentions.contains(hit.mention) { mentions.append(hit.mention) }
@@ -301,6 +318,22 @@ final class Store {
         let all = (try? context.fetch(FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id },
                                                                sortBy: [SortDescriptor(\.seq, order: .reverse), SortDescriptor(\.sentAt, order: .reverse)]))) ?? []
         return all.filter(matches).map(Line.init)
+    }
+
+    var rooms: [Room] { (try? context.fetch(FetchDescriptor<Room>())) ?? [] }
+
+    /// 開けているルーム全部から、新しい順に。ロックしたルームは、認証するまで入れない。予約は除く。
+    /// 多くても画面が止まらないように、ルームごとに区切る
+    func lines(kind: MessageKind? = nil) async -> [Line] {
+        var found: [Line] = []
+        let raw = kind?.rawValue ?? "", isAny = kind == nil, scheduled = Message.scheduled
+        for id in rooms.filter(Guard.shared.isOpen).map(\.id) {
+            let fetch = FetchDescriptor<Message>(predicate: #Predicate { $0.roomID == id && $0.seq < scheduled && (isAny || $0.kindRaw == raw) })
+            found += ((try? context.fetch(fetch)) ?? []).map(Line.init)
+            await Task.yield()
+            if Task.isCancelled { return [] }
+        }
+        return found.sorted { ($0.sentAt, $0.seq) > ($1.sentAt, $1.seq) }
     }
 
     /// いちばん新しいものから limit 件。古い順に並べて返す

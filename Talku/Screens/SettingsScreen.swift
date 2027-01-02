@@ -11,6 +11,7 @@ struct SettingsScreen: View {
     @State private var isInviting = false
     @State private var isRenewing = false
     @State private var isCancelling = false
+    @State private var isLeaving = false
     @State private var message: String?
 
     var body: some View {
@@ -31,7 +32,14 @@ struct SettingsScreen: View {
                             Face(person: partner, size: 44)
                             Text(partner.name).font(.ui(.headline))
                         }
-                        Button { isRenewing = true } label: { RowLabel(title: "招待し直す", icon: "refresh") }
+                        if partner.gone == true {
+                            Button { isInviting = true } label: { RowLabel(title: "招待する", icon: "user-plus") }
+                        } else {
+                            Button { isRenewing = true } label: { RowLabel(title: "招待し直す", icon: "refresh") }
+                        }
+                        Button(role: .destructive) { isLeaving = true } label: {
+                            Label { Text("紐付けを解除") } icon: { QIcon(name: "logout", size: 22) }.foregroundStyle(.red)
+                        }
                     } else {
                         Button { isInviting = true } label: { RowLabel(title: "招待する", icon: "user-plus") }
                         Button(role: .destructive) { isCancelling = true } label: { Text("招待をやめる").foregroundStyle(.red) }
@@ -127,6 +135,20 @@ struct SettingsScreen: View {
             Button("キャンセル", role: .cancel) {}
         } message: {
             Text("今あるトークは消え、元に戻せません。")
+        }
+        .alert("紐付けを解除しますか？", isPresented: $isLeaving) {
+            Button("解除", role: .destructive) {
+                Task {
+                    do {
+                        try await store.leave()
+                        dismiss()
+                    } catch { message = error.localizedDescription }
+                }
+            }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text(store.partner?.gone == true ? "相手はもう解除しています。トークは全部消え、元に戻せません。"
+                 : "このiPhoneからトークが全部消えます。相手には残り、相手に招待してもらうと元に戻れます。")
         }
         .alert(message ?? "", isPresented: $message.isPresent()) { Button("OK") {} }
     }

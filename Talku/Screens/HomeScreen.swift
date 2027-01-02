@@ -9,6 +9,8 @@ struct HomeScreen: View {
     private let store = Store.shared
     @Query private var rooms: [Room]
     @State private var isShowingSettings = false
+    @State private var isSearching = false
+    @State private var isShowingAlbum = false
     @State private var isInviting = false
     @State private var editor: Editor?
     @State private var deleting: [Room] = []
@@ -59,6 +61,8 @@ struct HomeScreen: View {
         .toolbarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
+                Button { isSearching = true } label: { Label("検索", image: "q-search-2") }
+                Button { isShowingAlbum = true } label: { Label("アルバム", image: "q-album") }
                 Button { isShowingDates = true } label: { Label("記念日", image: "q-calendar-heart") }
                 Button { isShowingSettings = true } label: { Label("設定", image: "q-settings") }
             }
@@ -66,6 +70,8 @@ struct HomeScreen: View {
         .safeAreaBar(edge: .bottom) { if let selection { actions(shown.filter { selection.contains($0.id) }) } }
         .sheet(isPresented: $isShowingSettings) { SettingsScreen() }
         .sheet(isPresented: $isShowingDates) { DatesScreen() }
+        .sheet(isPresented: $isSearching) { SearchSheet() }
+        .sheet(isPresented: $isShowingAlbum) { AlbumSheet() }
         .sheet(isPresented: $isInviting) { InviteSheet() }
         .sheet(item: $editor) { RoomEditor(room: $0.room) }
         .alert(deleting.count > 1 ? "\(deleting.count)個のルームを削除しますか？" : "「\(deleting.first?.name ?? "")」を削除しますか？",
@@ -106,7 +112,7 @@ struct HomeScreen: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("my-note")
 
-            if let partner = store.partner {
+            if let partner = store.partner, partner.gone != true {
                 NoteColumn(person: partner, name: partner.name)
                     .frame(maxWidth: .infinity)
                     .accessibilityElement(children: .ignore)
@@ -114,7 +120,7 @@ struct HomeScreen: View {
                     .accessibilityIdentifier("partner-note")
             } else {
                 Button { isInviting = true } label: {
-                    NoteColumn(person: nil, name: "招待する")
+                    NoteColumn(person: store.partner, name: "招待する")
                         .frame(maxWidth: .infinity)
                         .contentShape(.rect)
                 }

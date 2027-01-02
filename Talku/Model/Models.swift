@@ -10,6 +10,8 @@ struct Person: Codable, Identifiable, Equatable {
     var note: Note?
     var status: Status?
     var notifies = false
+    /// 紐付けを解除して抜けた。招待し直せば戻れる
+    var gone: Bool?
     /// 知らせの受け取り方。自分の分だけ届く
     var alerts: Alerts?
 

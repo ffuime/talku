@@ -4,22 +4,25 @@ import SwiftUI
 /// 一覧に出すメッセージ1件。押すと、トークのその場所へ飛ぶ
 private struct LineButton: View {
     let line: Line
-    let talk: Talk
+    /// 開いているルーム。なければ、ルームの名前も出す
+    let talk: Talk?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         Button {
             dismiss()
-            talk.jump = line.id
+            if let talk { talk.jump = line.id } else { Rooms.go(line.roomID, to: line.id) }
         } label: {
             HStack(alignment: .top, spacing: 12) {
                 Face(person: Store.shared.people[line.authorID], size: 36)
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack {
+                    HStack(spacing: 6) {
                         Text(Store.shared.people[line.authorID]?.name ?? "").font(.ui(.subheadline, .semibold))
+                        if talk == nil, let room = Store.shared.room(line.roomID) { Text("@\(room.name)").font(.ui(.caption)).foregroundStyle(.secondary) }
                         Spacer()
-                        Text(line.sentAt.fullLabel).font(.ui(.caption)).foregroundStyle(.secondary)
+                        Text(line.sentAt.fullLabel).font(.ui(.caption)).foregroundStyle(.secondary).fixedSize()
                     }
+                    .lineLimit(1)
                     Text(line.summary).font(.ui(.body)).lineLimit(3).multilineTextAlignment(.leading)
                 }
             }
@@ -30,8 +33,9 @@ private struct LineButton: View {
     }
 }
 
-private struct SheetFrame<Content: View>: View {
+struct SheetFrame<Content: View>: View {
     let title: String
+    var detents: Set<PresentationDetent> = [.medium, .large]
     @ViewBuilder let content: Content
     @Environment(\.dismiss) private var dismiss
 
@@ -45,7 +49,7 @@ private struct SheetFrame<Content: View>: View {
                 .toolbar { CloseButton { dismiss() } }
         }
         .tint(Color.primary)
-        .presentationDetents([.medium, .large])
+        .presentationDetents(detents)
         .presentationBackground(Color.page)
     }
 }
@@ -116,7 +120,7 @@ struct FilesSheet: View {
         }
         .quickLookPreview($preview)
         .fullScreenCover(item: $photo) { line in
-            PhotoViewer(room: talk.room, start: line, spots: spots) { _ in } closed: { photo = nil } reply: { line in
+            PhotoViewer(room: talk.room, start: line, spots: spots) { _ in } closed: { photo = nil } picked: { line in
                 dismiss()
                 talk.reply(to: line)
             }
@@ -149,9 +153,9 @@ private struct FileRow: View {
     }
 }
 
-/// ルームの中の検索
+/// ルームの中の検索。talk がなければ、全部のルームから探す
 struct SearchSheet: View {
-    let talk: Talk
+    var talk: Talk?
     @State private var text = ""
     @State private var found: [Line] = []
     @State private var all: [(key: String, line: Line)] = []
@@ -179,16 +183,23 @@ struct SearchSheet: View {
                     Text("見つかりませんでした").font(.ui(.body)).foregroundStyle(.secondary).frame(maxWidth: .infinity).padding(.top, 40)
                         .listRowSeparator(.hidden).listRowBackground(Color.clear)
                 }
+                if talk == nil, !text.isEmpty { LockedRooms().listRowSeparator(.hidden).listRowBackground(Color.clear) }
             }
         }
-        .onAppear {
-            all = Store.shared.lines(in: talk.room) { !$0.isScheduled }.map { ($0.summary.searchKey, $0) }
-            isFocused = true
+        .modifier(Shielded())
+        .onAppear { isFocused = true }
+        .task(id: Guard.shared.opened) {
+            let lines = if let talk { Store.shared.lines(in: talk.room) { !$0.isScheduled } } else { await Store.shared.lines() }
+            guard !Task.isCancelled else { return }
+            all = lines.map { ($0.summary.searchKey, $0) }
+            find()
         }
-        .onChange(of: text) {
-            let words = text.searchKey.split(whereSeparator: \.isWhitespace)
-            found = words.isEmpty ? [] : Array(all.lazy.filter { item in words.allSatisfy { item.key.contains($0) } }.map(\.line).prefix(200))
-        }
+        .onChange(of: text) { find() }
+    }
+
+    private func find() {
+        let words = text.searchKey.split(whereSeparator: \.isWhitespace)
+        found = words.isEmpty ? [] : Array(all.lazy.filter { item in words.allSatisfy { item.key.contains($0) } }.map(\.line).prefix(200))
     }
 }
 

@@ -51,15 +51,16 @@ struct PhotoTile: View {
 
 /// 写真を大きく見る画面。横へ送ると前後の写真、ほかの向きへ払うと閉じる
 struct PhotoViewer: View {
-    let room: Room
     /// 古い順
     let photos: [Line]
     let spots: Spots
+    /// 保存の隣のボタン。押すと、閉じてから picked を呼ぶ
+    let next: (title: String, icon: String)
     /// 別の写真へめくった
     let moved: (Line) -> Void
     /// 閉じる動きが終わった
     let closed: () -> Void
-    let reply: (Line) -> Void
+    let picked: (Line) -> Void
 
     @Environment(\.scenePhase) private var phase
     @State private var current: String?
@@ -76,14 +77,19 @@ struct PhotoViewer: View {
     @State private var problem: String?
     @State private var size = CGSize.zero
 
-    init(room: Room, start: Line, spots: Spots, moved: @escaping (Line) -> Void, closed: @escaping () -> Void, reply: @escaping (Line) -> Void) {
-        self.room = room
+    /// ルームの写真をめくる
+    init(room: Room, start: Line, spots: Spots, moved: @escaping (Line) -> Void, closed: @escaping () -> Void, picked: @escaping (Line) -> Void) {
+        self.init(photos: Store.shared.lines(in: room) { $0.kind == .image && !$0.isScheduled }.reversed(), start: start, spots: spots, next: ("返信", "reply"),
+                  moved: moved, closed: closed, picked: picked)
+    }
+
+    init(photos: [Line], start: Line, spots: Spots, next: (title: String, icon: String), moved: @escaping (Line) -> Void, closed: @escaping () -> Void, picked: @escaping (Line) -> Void) {
+        self.photos = photos.contains { $0.id == start.id } ? photos : [start]
         self.spots = spots
+        self.next = next
         self.moved = moved
         self.closed = closed
-        self.reply = reply
-        let all = Array(Store.shared.lines(in: room) { $0.kind == .image && !$0.isScheduled }.reversed())
-        photos = all.contains { $0.id == start.id } ? all : [start]
+        self.picked = picked
         _current = State(initialValue: start.id)
         _home = State(initialValue: spots.frames[start.id])
     }
@@ -112,7 +118,7 @@ struct PhotoViewer: View {
             .ignoresSafeArea()
             bars
             // アプリの切り替え画面に、ロックしたルームの写真を出さない
-            if room.isLocked, phase != .active {
+            if phase != .active, Store.shared.room(line.roomID)?.isLocked == true {
                 Color.page.overlay { QIcon(name: "lock-4", style: .fill, size: 44).foregroundStyle(.tertiary) }.ignoresSafeArea()
             }
         }
@@ -215,9 +221,9 @@ struct PhotoViewer: View {
             Spacer()
             HStack(spacing: 0) {
                 barButton("保存", saved == line.id ? "check" : "download") { save() }
-                barButton("返信", "reply") {
+                barButton(next.title, next.icon) {
                     let line = line
-                    close { reply(line) }
+                    close { picked(line) }
                 }
             }
             .padding(.horizontal, 6)

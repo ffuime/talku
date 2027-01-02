@@ -42,6 +42,7 @@ final class Prefs {
         var corner = 19.0
         var showsTime = true
         var showsRead = true
+        var showsLinks = true
         /// ルームの番号と、その背景。空の番号は、決めていないルームすべて
         var backdrops: [String: String] = [:]
         /// 背景の写真と、そのぼかし具合(0から1)

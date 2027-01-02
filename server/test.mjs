@@ -319,5 +319,34 @@ assert.equal((await call('DELETE', '/couple', { token: c.token })).status, 200)
 assert.equal((await call('POST', '/sync', { token: c.token, body: { since: 0 } })).status, 401)
 assert.equal((await call('POST', '/join', { body: { invite: c.invite, me: person('d') } })).status, 404)
 
+// 紐付けを解除しても、相手にはトークが残る。招待してもらえば戻れる
+const full = async token => {
+  const found = { rev: 0, members: [], messages: [] }
+  for (let r = { more: true }; r.more;) {
+    r = await sync(token, found.rev)
+    found.rev = r.rev
+    found.members.push(...r.members)
+    found.messages.push(...r.messages.filter(x => !x.gone))
+  }
+  return found
+}
+const many = (await full(a.token)).messages.length
+await sync(b2.token, 0, { t: 'send', id: randomUUID(), room: memoRoom, text: 'まだ送られない', due: Date.now() + 3_600_000 })
+since = (await full(a.token)).rev
+assert.equal((await call('POST', '/leave', { token: b2.token })).status, 200)
+assert.equal((await call('POST', '/sync', { token: b2.token, body: { since: 0 } })).status, 401)
+assert.equal((await call('POST', '/leave', { token: b2.token })).status, 401)
+assert.deepEqual((await sync(a.token, since)).members.map(x => [x.id, x.name, x.gone, x.notifies]), [['2', '心', true, false]])
+assert.equal((await full(a.token)).messages.length, many)
+const b3 = (await call('POST', '/join', { body: { invite: (await call('POST', '/invite', { token: a.token })).data.invite, me: person('心') } })).data
+r = await full(b3.token)
+assert.deepEqual([b3.me, r.members.map(x => x.gone), r.messages.some(x => x.text === 'まだ送られない')], ['2', [false, false], false])
+// 2人とも抜けたら、全部消える
+const last = (await call('POST', '/invite', { token: b3.token })).data.invite
+assert.equal((await call('POST', '/leave', { token: b3.token })).status, 200)
+assert.equal((await call('POST', '/join', { body: { invite: last, me: person('x') } })).status, 404)
+assert.equal((await call('POST', '/leave', { token: a.token })).status, 200)
+assert.equal((await call('POST', '/sync', { token: a.token, body: { since: 0 } })).status, 401)
+
 bark.close(); bark.closeAllConnections()
 console.log('OK')

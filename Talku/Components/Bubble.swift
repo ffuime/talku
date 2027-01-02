@@ -390,6 +390,7 @@ struct BubbleView: View {
             VStack(alignment: .leading, spacing: 6) {
                 if let quote = row.quote { QuoteView(quote: quote, isOnColor: isOnColor, talk: talk) }
                 inside(isOnColor: isOnColor)
+                if line.kind == .text, Prefs.now.showsLinks, let url = Links.first(in: line.text) { LinkCard(url: url) }
             }
             .offset(x: -spare.width)
             .foregroundStyle(isOnColor ? Color.bubbleText : row.isMine ? Color.primary : Color.partnerBubbleText)

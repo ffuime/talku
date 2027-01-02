@@ -23,8 +23,21 @@ import LocalAuthentication
 @MainActor enum Rooms {
     static var open: (String) -> Void = { _ in }
 
+    /// 移った先で、飛ぶメッセージ
+    private static var target: (room: String, line: String)?
+
     static func url(_ id: String) -> URL? { URL(string: "talku://room/\(id)") }
-    static func go(_ id: String) { open(id) }
+
+    static func go(_ id: String, to line: String? = nil) {
+        target = line.map { (id, $0) }
+        open(id)
+    }
+
+    /// 開いたルームが、飛ぶ先を受け取る。一度だけ
+    static func take(_ room: String) -> String? {
+        defer { target = nil }
+        return target?.room == room ? target?.line : nil
+    }
 }
 
 /// ロックしたルームの認証。Face IDが使えなければパスコードになる
@@ -58,6 +71,13 @@ final class Guard {
         if context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil),
            (try? await context.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: reason)) == true { return true }
         return await Passcode.shared.ask()
+    }
+
+    /// ロックしたルームを、まとめて開ける
+    func openAll() async {
+        let locked = Store.shared.rooms.filter { !isOpen($0) }.map(\.id)
+        guard !locked.isEmpty, await pass("ロック中のルームを見ます") else { return }
+        opened.formUnion(locked)
     }
 
     /// ロックを掛ける前に呼ぶ。パスワードがまだなければ、決めてもらう

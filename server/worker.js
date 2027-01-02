@@ -211,6 +211,33 @@ export class Couple extends DurableObject {
   /** 相手がまだ来ていないうちだけ、やめられる */
   async cancel() {
     if (this.rows('SELECT 1 FROM members').length > 1) throw new Refusal(409, 'paired')
+    return this.end()
+  }
+
+  /** 自分だけが抜ける。トークは相手に残り、相手に招待してもらえば同じ席に戻れる。2人とも抜けたら、全部消す */
+  async leave(me) {
+    if (!this.first("SELECT 1 FROM members WHERE id != ? AND token != ''", me)) return this.end()
+    const dropped = []
+    this.ctx.storage.transactionSync(() => {
+      // 送信予約は相手に見えていないので、残さない
+      for (const m of this.rows('SELECT id, data FROM messages WHERE due IS NOT NULL AND author = ?', me)) {
+        this.sql.exec("UPDATE messages SET gone = 1, due = NULL, text = '', data = NULL, rev = ? WHERE id = ?", this.nextRev(), m.id)
+        this.forget(m, dropped)
+      }
+      this.sql.exec("UPDATE members SET token = '', bark = NULL, note = NULL, status = NULL, rev = ? WHERE id = ?", this.nextRev(), me)
+      this.sql.exec('DELETE FROM pushed WHERE member = ?', me)
+      // 抜ける人が出していた、相手あての招待
+      this.sql.exec('UPDATE info SET pin = NULL, seat = NULL WHERE seat != ?', me)
+    })
+    this.dropSockets(me)
+    this.broadcast()
+    await this.dropFiles(dropped)
+    await this.schedule()
+    return {}
+  }
+
+  /** この組のものを、全部消す */
+  async end() {
     const { name } = this.info
     this.ctx.getWebSockets().forEach(ws => ws.close(4001, 'closed'))
     await this.dropFiles(this.rows('SELECT key FROM files').map(f => f.key))
@@ -258,6 +285,7 @@ export class Couple extends DurableObject {
     if (method === 'GET' && first === 'usage') return json(this.usage())
     if (method === 'POST' && first === 'bark') return json(await this.setBark(me, await read(request)))
     if (method === 'POST' && first === 'invite') return json(this.invite(me))
+    if (method === 'POST' && first === 'leave') return json(await this.leave(me))
     if (method === 'DELETE' && first === 'couple') return json(await this.cancel())
     throw new Refusal(404, 'not_found')
   }
@@ -319,8 +347,8 @@ export class Couple extends DurableObject {
       stickers: this.rows('SELECT id, key, at, deleted FROM stickers WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, deleted: !!x.deleted })),
       dates: this.rows('SELECT id, name, icon, tint, day, yearly, deleted FROM dates WHERE rev > ? AND rev <= ?', since, upto).map(x => ({ ...x, yearly: !!x.yearly, deleted: !!x.deleted })),
       invite: pin && seat !== me ? name + pin : null,
-      members: this.rows(`SELECT id, name, icon, tint, photo_hash AS photo, note, status, alerts, bark IS NOT NULL AS notifies FROM members WHERE rev > ? AND rev <= ?`, since, upto)
-        .map(({ alerts, ...m }) => ({ ...m, note: JSON.parse(m.note), status: JSON.parse(m.status), notifies: !!m.notifies, ...m.id === me && { alerts: alertsOf(alerts) } })),
+      members: this.rows(`SELECT id, name, icon, tint, photo_hash AS photo, note, status, alerts, bark IS NOT NULL AS notifies, token = '' AS gone FROM members WHERE rev > ? AND rev <= ?`, since, upto)
+        .map(({ alerts, ...m }) => ({ ...m, note: JSON.parse(m.note), status: JSON.parse(m.status), notifies: !!m.notifies, gone: !!m.gone, ...m.id === me && { alerts: alertsOf(alerts) } })),
       rooms: this.rows('SELECT id, name, icon, tint, locked, created, deleted FROM rooms WHERE rev > ? AND rev <= ?', since, upto)
         .map(r => ({ ...r, locked: !!r.locked, deleted: !!r.deleted })),
       prefs: this.rows('SELECT room, pinned, hidden, muted, read FROM prefs WHERE member = ? AND rev > ? AND rev <= ?', me, since, upto)
@@ -958,7 +986,7 @@ async function route(request, env) {
 
   const [, name, token] = request.headers.get('Authorization')?.match(/^Bearer ([2-9A-HJ-NP-Z]{6})\.([0-9a-f]{64})$/) ?? []
   const isFile = first === 'files' && UUID.test(second ?? '') && ['GET', 'PUT'].includes(method)
-  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'files', 'usage', 'old'].includes(first)) throw new Refusal(404, 'not_found')
+  if (!token || third || (second && !isFile) || !['sync', 'socket', 'bark', 'invite', 'couple', 'leave', 'files', 'usage', 'old'].includes(first)) throw new Refusal(404, 'not_found')
   await limited(env.USE, token)
   const headers = new Headers({ 'X-Token': token })
   if (request.headers.get('Upgrade')) headers.set('Upgrade', request.headers.get('Upgrade'))

@@ -36,6 +36,7 @@ struct TalkLookScreen: View {
             Section {
                 Toggle(isOn: $prefs.values.showsTime) { RowLabel(title: "時刻", icon: "clock") }
                 Toggle(isOn: $prefs.values.showsRead) { RowLabel(title: "既読", icon: "check-double") }
+                Toggle(isOn: $prefs.values.showsLinks) { RowLabel(title: "リンクのプレビュー", icon: "link") }
             }
         }
         .formLook()

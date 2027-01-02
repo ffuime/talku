@@ -85,6 +85,13 @@ private struct RoomTalk: View {
             store.view(room.id)
             if phase == .active { store.read(room) }
             if split == nil { split = rows.suffix(Self.ready).first?.id }
+            if let id = Rooms.take(room.id) {
+                Task {
+                    // 画面が移り終わってから飛ぶ
+                    try? await Task.sleep(for: .milliseconds(450))
+                    talk.jump = id
+                }
+            }
         }
         .onDisappear {
             store.unview(room.id)
@@ -123,7 +130,7 @@ private struct RoomTalk: View {
             }
             .onChange(of: talk.jump) { if let id = talk.jump { jump(to: id, proxy) } }
             .fullScreenCover(item: $talk.photo) { line in
-                PhotoViewer(room: room, start: line, spots: talk.spots) { follow($0, proxy) } closed: { talk.photo = nil } reply: { talk.reply(to: $0) }
+                PhotoViewer(room: room, start: line, spots: talk.spots) { follow($0, proxy) } closed: { talk.photo = nil } picked: { talk.reply(to: $0) }
                     .presentationBackground(.clear)
             }
         }
