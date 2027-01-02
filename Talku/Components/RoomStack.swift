@@ -1,3 +1,4 @@
+import OSLog
 import SwiftData
 import SwiftUI
 
@@ -19,7 +20,8 @@ struct RoomStack: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> UINavigationController {
         let navigation = UINavigationController(rootViewController: UIHostingController(rootView: Self.pass(root, context.environment)))
-        navigation.isNavigationBarHidden = true
+        if gateMode == 3 { navigation.navigationBar.isHidden = true } else { navigation.isNavigationBarHidden = true }
+        navigation.view.addGestureRecognizer(Sniffer(target: nil, action: nil))
         navigation.delegate = context.coordinator
         context.coordinator.navigation = navigation
         navigation.loadViewIfNeeded()
@@ -75,6 +77,7 @@ struct RoomStack: UIViewControllerRepresentable {
         init(_ stack: RoomStack) { self.stack = stack }
 
         func allowPop(_ gestures: [UIGestureRecognizer?]) {
+            if gateMode == 3 { return }
             gates = gestures.compactMap { $0 }.map { PopGate($0, navigation) }
         }
 
@@ -96,6 +99,10 @@ struct RoomStack: UIViewControllerRepresentable {
 
         func navigationController(_ navigation: UINavigationController, didShow next: UIViewController, animated: Bool) {
             let now = navigation.viewControllers.compactMap { ($0 as? RoomHost)?.id }
+            for (name, gesture) in [("edge", navigation.interactivePopGestureRecognizer), ("content", navigation.interactiveContentPopGestureRecognizer)] {
+                swipeLog("didShow \(now) \(name) on=\(gesture?.isEnabled ?? false) delegate=\(gesture?.delegate.map { String(describing: type(of: $0)) } ?? "nil") \(gesture.map { String(describing: $0) } ?? "nil")")
+            }
+            if gateMode == 1 || gateMode == 2 { allowPop([navigation.interactivePopGestureRecognizer, navigation.interactiveContentPopGestureRecognizer]) }
             // 「戻る」や指で戻した分を伝える。そのあいだに行き先が変わっていたら、そちらに合わせる
             if now != shown {
                 let isSame = wanted == shown
@@ -116,11 +123,17 @@ private final class PopGate: NSObject, UIGestureRecognizerDelegate {
     private weak var navigation: UINavigationController?
 
     init(_ gesture: UIGestureRecognizer, _ navigation: UINavigationController?) {
-        original = gesture.delegate
+        original = gateMode == 0 ? gesture.delegate : nil
+        swipeLog("gate \(type(of: gesture)) had \(gesture.delegate.map { String(describing: type(of: $0)) } ?? "nil")")
         self.navigation = navigation
         super.init()
         gesture.delegate = self
+        gesture.addTarget(self, action: #selector(moved))
     }
+
+    @objc private func moved(_ gesture: UIGestureRecognizer) { swipeLog("state \(type(of: gesture)) \(gesture.state.rawValue)") }
+
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { gateMode == 2 }
 
     override func responds(to selector: Selector!) -> Bool { super.responds(to: selector) || original?.responds(to: selector) == true }
 
@@ -133,6 +146,12 @@ private final class PopGate: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive event: UIEvent) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
 
     func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        let answer = mayBegin(gesture)
+        swipeLog("shouldBegin \(type(of: gesture)) \(answer) speed=\(String(describing: (gesture as? UIPanGestureRecognizer)?.velocity(in: navigation?.view))) moving=\(navigation?.transitionCoordinator != nil)")
+        return answer
+    }
+
+    private func mayBegin(_ gesture: UIGestureRecognizer) -> Bool {
         guard let navigation, navigation.viewControllers.count > 1, navigation.transitionCoordinator == nil else { return false }
         if gesture is UIScreenEdgePanGestureRecognizer { return true }
         guard let pan = gesture as? UIPanGestureRecognizer else { return true }
@@ -147,4 +166,32 @@ private final class PopGate: NSObject, UIGestureRecognizerDelegate {
         }
         return true
     }
+}
+
+let gateMode = UserDefaults.standard.integer(forKey: "gate")
+func swipeLog(_ line: String) { Logger(subsystem: "talku", category: "swipe").notice("\(gateMode) \(line, privacy: .public)") }
+
+/// 指がどの操作に渡ったかを書き出すだけ
+private final class Sniffer: UIGestureRecognizer, UIGestureRecognizerDelegate {
+    private var seen: [UIGestureRecognizer] = []
+    override init(target: Any?, action: Selector?) {
+        super.init(target: target, action: action)
+        cancelsTouchesInView = false
+        delaysTouchesEnded = false
+        delegate = self
+    }
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+    private func list(_ step: String) {
+        swipeLog(step)
+        for one in seen where one !== self {
+            swipeLog("  \(type(of: one)) state=\(one.state.rawValue) name=\(one.name ?? "-") in \(one.view.map { String(describing: type(of: $0)).prefix(50) } ?? "-")")
+        }
+    }
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        guard let touch = touches.first else { return }
+        seen = touch.gestureRecognizers ?? []
+        list("began \(touch.location(in: nil)) on \(touch.view.map { String(describing: type(of: $0)).prefix(60) } ?? "-")")
+    }
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) { list("ended \(touches.first?.location(in: nil) ?? .zero)"); state = .failed }
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { list("cancelled"); state = .failed }
 }

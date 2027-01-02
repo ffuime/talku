@@ -19,6 +19,7 @@ jobs:
     name: IPA (署名なし)
     runs-on: macos-26
     timeout-minutes: 20
+    if: false
     steps:
       - uses: actions/checkout@v7
       - name: ビルド
@@ -45,11 +46,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ios: [26, 27]
-        part: [a, b]
+        ios: [26]
+        part: [a]
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.ios == 27 && '27.2' || '26.6' }}.app/Contents/Developer
-      TESTS: ${{ matrix.part == 'a' && 'testRoom testFog testTalk testLowMenu testMention testSettings testMore' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos testFonts testFind' }}
+      TESTS: ${{ matrix.part == 'a' && 'testSwipe' || 'testHome testNoteAndStatus testPair testDatesAndLook testPhotos testFonts testFind' }}
       TEST_RUNNER_SHOTS_DIR: ${{ github.workspace }}/shots
     steps:
       - uses: actions/checkout@v7

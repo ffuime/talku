@@ -587,6 +587,23 @@ final class TalkuUITests: XCTestCase {
         XCTAssertTrue(app.buttons["保存"].waitForNonExistence(timeout: 5))
     }
 
+    func testSwipe() {
+        for mode in 0...3 {
+            for start in [0.005, 0.03, 0.3] {
+                launch("-gate", "\(mode)")
+                XCTAssertTrue(row("ちょいメモ").waitForExistence(timeout: 30))
+                row("ちょいメモ").tap()
+                _ = app.descendants(matching: .any)["message-text"].firstMatch.waitForExistence(timeout: 8)
+                Thread.sleep(forTimeInterval: 1.5)
+                app.coordinate(withNormalizedOffset: CGVector(dx: start, dy: 0.35))
+                    .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.35)), withVelocity: .default, thenHoldForDuration: 0)
+                let isBack = app.buttons["アルバム"].waitForExistence(timeout: 3)
+                print("LOW swipe mode=\(mode) start=\(start) back=\(isBack)")
+                shot("s-\(mode)-\(start)")
+            }
+        }
+    }
+
     /// 全部のルームからの検索、アルバム、紐付けの解除
     func testFind() {
         launch()
