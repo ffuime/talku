@@ -1,3 +1,4 @@
+import OSLog
 import SwiftUI
 
 /// 長押しのメニューの1行
@@ -128,16 +129,25 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        Self.trace("press")
         guard let scroll, let mark = mark(at: location), let held = mark.held, held.talk.selection == nil else { return nil }
         let frame = mark.convert(mark.bounds, to: scroll)
         let item = Item(held: held, frame: frame, image: Self.draw(held, frame.size, scroll.traitCollection))
         self.item = item
+        Self.trace("drawn")
         return UIContextMenuConfiguration(identifier: held.line.id as NSString, previewProvider: nil) { _ in
             MenuItems(line: held.line, row: held.row, talk: held.talk).menu { run in
                 // 閉じる動きと、画面が変わる動きが重ならないようにする
                 if item.isShown { item.next = run } else { run() }
             }
         }
+    }
+
+    /// 確認用のビルドだけで、長押しの各段階の時刻を残す
+    private static func trace(_ step: String) {
+        #if DEBUG
+        Logger(subsystem: "talku", category: "menu").notice("\(step, privacy: .public)")
+        #endif
     }
 
     /// SwiftUIを絵にする仕組みは、最初の1回だけ用意に時間がかかる。長押しの途中で待たせないように、先に済ませる
@@ -189,6 +199,7 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willDisplayMenuFor configuration: UIContextMenuConfiguration,
                                 animator: (any UIContextMenuInteractionAnimating)?) {
+        Self.trace("open")
         guard let item, let scroll else { return }
         let held = item.held
         item.isShown = true
@@ -206,6 +217,7 @@ final class BubbleMenu: NSObject, UIContextMenuInteractionDelegate {
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction, willEndFor configuration: UIContextMenuConfiguration,
                                 animator: (any UIContextMenuInteractionAnimating)?) {
+        Self.trace("close")
         guard let item, item.held.line.id as NSString == configuration.identifier as? NSString else { return }
         let end = { [self] in
             item.isShown = false
